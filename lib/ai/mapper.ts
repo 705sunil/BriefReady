@@ -75,13 +75,20 @@ export function mapAiPayloadToProjectBrief(params: {
     }
   });
 
-  const scopeRisks: ScopeRiskItem[] = payload.risks.map((risk, idx) => ({
-    id: makeId("ai-risk", idx),
-    title: risk.title,
-    severity: risk.severity,
-    whyItMatters: risk.explanation,
-    sourceEvidence: verifyExactQuote(originalRequestText, risk.source_quote),
-  }));
+  const scopeRisks: ScopeRiskItem[] = payload.risks.map((risk, idx) => {
+    const exactQuote = verifyExactQuote(originalRequestText, risk.source_quote);
+    const meaningfulQuote =
+      exactQuote && isMeaningfulEvidenceQuote(originalRequestText, exactQuote)
+        ? exactQuote
+        : null;
+    return {
+      id: makeId("ai-risk", idx),
+      title: risk.title,
+      severity: risk.severity,
+      whyItMatters: risk.explanation,
+      sourceEvidence: meaningfulQuote,
+    };
+  });
 
   for (const contradiction of contradictions) {
     scopeRisks.unshift({

@@ -1,20 +1,35 @@
 "use client";
 
 import { useState } from "react";
-import { Download, Palette, Trash2 } from "lucide-react";
+import { Download, Loader2, Palette, RotateCcw, ShieldCheck, Trash2 } from "lucide-react";
 import { ThemeToggle } from "@/components/ThemeToggle";
-import type { SavedProject } from "@/types/workspace";
+import type {
+  AuthenticatedUserSummary,
+  SavedProject,
+  WorkspaceMode,
+} from "@/types/workspace";
 
 interface SettingsViewProps {
   projects: SavedProject[];
+  workspaceMode: WorkspaceMode;
+  user?: AuthenticatedUserSummary | null;
   onClearSavedProjects: () => void;
+  onResetDemoWorkspace: () => Promise<void>;
+  demoResetting?: boolean;
+  settingsNotice?: { tone: "success" | "error"; text: string } | null;
 }
 
 export function SettingsView({
   projects,
+  workspaceMode,
+  user = null,
   onClearSavedProjects,
+  onResetDemoWorkspace,
+  demoResetting = false,
+  settingsNotice = null,
 }: SettingsViewProps) {
   const [confirmClear, setConfirmClear] = useState(false);
+  const isDemoWorkspace = workspaceMode === "demo" || Boolean(user?.isDemo);
 
   function handleExportBackup() {
     const blob = new Blob([JSON.stringify(projects, null, 2)], {
@@ -40,6 +55,28 @@ export function SettingsView({
           Customize your workspace appearance and manage your saved project backups.
         </p>
       </div>
+
+      {/* Workspace Account (shown only for authenticated cloud users) */}
+      {!isDemoWorkspace && user?.email && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs dark:border-slate-800 dark:bg-[#111a2e] sm:p-6">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="h-4 w-4 text-teal-700 dark:text-teal-400" aria-hidden="true" />
+                <h2 className="text-sm font-bold text-[#0b1f3a] dark:text-white">
+                  Workspace Account
+                </h2>
+              </div>
+              <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
+                Signed in as {user.email}
+              </p>
+            </div>
+            <span className="inline-flex w-fit items-center rounded-full border border-teal-200 bg-teal-50 px-2.5 py-1 text-[11px] font-semibold text-teal-800 dark:border-teal-800 dark:bg-teal-950/50 dark:text-teal-300">
+              Cloud Workspace
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* Appearance / Theme */}
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs dark:border-slate-800 dark:bg-[#111a2e] sm:p-6">
@@ -69,6 +106,19 @@ export function SettingsView({
           Export your saved project briefs as JSON or clear your saved workspace items.
         </p>
 
+        {settingsNotice && (
+          <div
+            role="status"
+            className={`mt-3 rounded-xl border px-3 py-2 text-xs font-medium ${
+              settingsNotice.tone === "success"
+                ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-300"
+                : "border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300"
+            }`}
+          >
+            {settingsNotice.text}
+          </div>
+        )}
+
         <div className="mt-4 flex flex-wrap items-center gap-3">
           <button
             type="button"
@@ -80,7 +130,21 @@ export function SettingsView({
             Export All Projects JSON ({projects.length})
           </button>
 
-          {!confirmClear ? (
+          {isDemoWorkspace ? (
+            <button
+              type="button"
+              onClick={() => void onResetDemoWorkspace()}
+              disabled={demoResetting}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50 px-4 py-2 text-xs font-semibold text-teal-800 hover:bg-teal-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-teal-800 dark:bg-teal-950/50 dark:text-teal-300 dark:hover:bg-teal-950"
+            >
+              {demoResetting ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              {demoResetting ? "Restoring Sample Projects..." : "Restore Sample Projects"}
+            </button>
+          ) : !confirmClear ? (
             <button
               type="button"
               onClick={() => setConfirmClear(true)}

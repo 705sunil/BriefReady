@@ -7,6 +7,12 @@ const projectRoot = process.cwd();
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
+    if (specifier === "next/server") {
+      return nextResolve("next/server.js", context);
+    }
+    if (specifier === "next/headers") {
+      return nextResolve("next/headers.js", context);
+    }
     if (specifier.startsWith("@/")) {
       const candidate = path.join(projectRoot, `${specifier.slice(2)}.ts`);
       if (fs.existsSync(candidate)) {

@@ -81,6 +81,7 @@ export async function POST(req: NextRequest) {
         systemPrompt: BRIEF_ANALYSIS_SYSTEM_PROMPT,
         userPrompt: `Analyze this client project request verbatim:\n\n${requestText.trim()}`,
         schema: AiAnalysisResponseSchema,
+        signal: req.signal,
       });
 
       const brief = mapAiPayloadToProjectBrief({

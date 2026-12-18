@@ -67,8 +67,15 @@ export function PdfPreviewModal({
   if (!isOpen) return null;
 
   async function handleDownload() {
-    await downloadBriefAsPdf(brief);
-    onDownloaded("PDF report downloaded");
+    setError(null);
+    try {
+      await downloadBriefAsPdf(brief);
+      onDownloaded("PDF report downloaded");
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to download PDF report."
+      );
+    }
   }
 
   return (

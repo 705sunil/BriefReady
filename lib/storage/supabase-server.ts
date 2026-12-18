@@ -1,101 +1,128 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { isSupabaseAuthConfigured } from "@/lib/supabase/config";
 import type { SavedProject } from "@/types/workspace";
 
-interface SupabaseConfig {
-  url: string;
-  key: string;
-}
+/**
+ * Authenticated Supabase project persistence (enforces Postgres RLS via user JWT).
+ * Never uses service-role credentials or allows unauthenticated access.
+ */
 
-export function getSupabaseServerConfig(
-  env: Record<string, string | undefined> = process.env
-): SupabaseConfig | null {
-  const url =
-    env.SUPABASE_URL?.trim() || env.NEXT_PUBLIC_SUPABASE_URL?.trim() || "";
-  const key =
-    env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
-    env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() ||
-    "";
+export class SupabaseStorageError extends Error {
+  readonly code: string;
+  readonly status: number;
 
-  if (!url || !key) return null;
-  return { url: url.replace(/\/$/, ""), key };
+  constructor(code: string, message: string, status = 502) {
+    super(message);
+    this.name = "SupabaseStorageError";
+    this.code = code;
+    this.status = status;
+  }
 }
 
 export function isSupabaseConfigured(
   env: Record<string, string | undefined> = process.env
 ): boolean {
-  return getSupabaseServerConfig(env) !== null;
+  return isSupabaseAuthConfigured(env);
 }
 
-function getHeaders(key: string): Record<string, string> {
-  return {
-    "Content-Type": "application/json",
-    apikey: key,
-    Authorization: `Bearer ${key}`,
-  };
-}
-
-export async function listProjectsFromSupabase(): Promise<SavedProject[]> {
-  const cfg = getSupabaseServerConfig();
-  if (!cfg) throw new Error("Supabase is not configured.");
-
-  const res = await fetch(
-    `${cfg.url}/rest/v1/briefready_projects?select=id,name,status,created_at,updated_at,payload&order=updated_at.desc`,
-    {
-      method: "GET",
-      headers: getHeaders(cfg.key),
-      cache: "no-store",
-    }
+function mapSupabasePostgrestError(err: {
+  code?: string;
+  message?: string;
+}): SupabaseStorageError {
+  const code = err.code ?? "";
+  if (code === "PGRST205" || code === "42P01") {
+    return new SupabaseStorageError(
+      "SCHEMA_NOT_READY",
+      "Supabase tables are not initialized yet. Run supabase/schema.sql in the Supabase SQL Editor.",
+      503
+    );
+  }
+  if (code === "42501") {
+    return new SupabaseStorageError(
+      "RLS_FORBIDDEN",
+      "Row Level Security denied access to this project.",
+      403
+    );
+  }
+  return new SupabaseStorageError(
+    "DB_ERROR",
+    err.message || "Supabase database operation failed.",
+    502
   );
+}
 
-  if (!res.ok) {
-    throw new Error(`Supabase list failed with HTTP ${res.status}`);
+export async function listProjectsFromSupabase(
+  supabase: SupabaseClient,
+  userId: string
+): Promise<SavedProject[]> {
+  if (!userId) {
+    throw new SupabaseStorageError("AUTH_REQUIRED", "Authentication required.", 401);
   }
 
-  const rows = (await res.json()) as Array<{ payload: SavedProject }>;
-  return rows.map((r) => r.payload);
+  const { data, error } = await supabase
+    .from("briefready_projects")
+    .select("payload")
+    .eq("user_id", userId)
+    .order("updated_at", { ascending: false });
+
+  if (error) {
+    throw mapSupabasePostgrestError(error);
+  }
+
+  return (data ?? [])
+    .map((row) => (row as { payload?: SavedProject }).payload)
+    .filter((p): p is SavedProject => Boolean(p));
 }
 
 export async function upsertProjectInSupabase(
-  project: SavedProject
+  supabase: SupabaseClient,
+  project: SavedProject,
+  userId: string
 ): Promise<SavedProject> {
-  const cfg = getSupabaseServerConfig();
-  if (!cfg) throw new Error("Supabase is not configured.");
-
-  const res = await fetch(`${cfg.url}/rest/v1/briefready_projects`, {
-    method: "POST",
-    headers: {
-      ...getHeaders(cfg.key),
-      Prefer: "resolution=merge-duplicates,return=representation",
-    },
-    body: JSON.stringify({
-      id: project.id,
-      name: project.name,
-      status: project.status,
-      created_at: project.createdAt,
-      updated_at: project.updatedAt,
-      payload: project,
-    }),
-  });
-
-  if (!res.ok) {
-    throw new Error(`Supabase upsert failed with HTTP ${res.status}`);
+  if (!userId) {
+    throw new SupabaseStorageError("AUTH_REQUIRED", "Authentication required.", 401);
   }
 
-  return project;
+  const { data, error } = await supabase
+    .from("briefready_projects")
+    .upsert(
+      {
+        id: project.id,
+        user_id: userId,
+        name: project.name,
+        status: project.status,
+        created_at: project.createdAt,
+        updated_at: project.updatedAt,
+        payload: project,
+      },
+      { onConflict: "id" }
+    )
+    .select("payload")
+    .single();
+
+  if (error) {
+    throw mapSupabasePostgrestError(error);
+  }
+
+  return ((data as { payload?: SavedProject } | null)?.payload ?? project);
 }
 
-export async function deleteProjectInSupabase(id: string): Promise<void> {
-  const cfg = getSupabaseServerConfig();
-  if (!cfg) throw new Error("Supabase is not configured.");
+export async function deleteProjectInSupabase(
+  supabase: SupabaseClient,
+  id: string,
+  userId: string
+): Promise<void> {
+  if (!userId) {
+    throw new SupabaseStorageError("AUTH_REQUIRED", "Authentication required.", 401);
+  }
 
-  const res = await fetch(
-    `${cfg.url}/rest/v1/briefready_projects?id=eq.${encodeURIComponent(id)}`,
-    {
-      method: "DELETE",
-      headers: getHeaders(cfg.key),
-    }
-  );
+  const { error } = await supabase
+    .from("briefready_projects")
+    .delete()
+    .eq("id", id)
+    .eq("user_id", userId);
 
-  if (!res.ok) {
-    throw new Error(`Supabase delete failed with HTTP ${res.status}`);
+  if (error) {
+    throw mapSupabasePostgrestError(error);
   }
 }

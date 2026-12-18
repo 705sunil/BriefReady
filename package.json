@@ -10,6 +10,8 @@
     "test": "node --import ./tests/loader.mjs --test --experimental-strip-types tests/briefready.test.ts"
   },
   "dependencies": {
+    "@supabase/ssr": "^0.12.7",
+    "@supabase/supabase-js": "^2.120.1",
     "dejavu-fonts-ttf": "^2.37.3",
     "jspdf": "^4.2.1",
     "jspdf-autotable": "^5.0.9",

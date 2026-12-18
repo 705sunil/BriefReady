@@ -40,16 +40,34 @@ CRITICAL ACCURACY RULES:
   "recommended_next_steps": [string]
 }`;
 
-export const SCOPE_DIFF_SYSTEM_PROMPT = `You are a senior project scope auditor. Compare an ORIGINAL client request against a REVISED client request.
-Never assume new or modified items are approved. Identify contradictions and questions requiring client sign-off.
+export const SCOPE_DIFF_SYSTEM_PROMPT = `You are BriefReady, a senior project scope auditor. Compare an ORIGINAL BASELINE against a REVISED client request.
+
+CRITICAL RULES:
+1. NEVER invent changes, numbers, prices, hours, or impact commitments that are not supported by the two texts.
+2. Evidence verification:
+   - In "added_items", "source_quote" MUST be an exact verbatim substring from the REVISED text (or null).
+   - In "removed_items", "source_quote" MUST be an exact verbatim substring from the ORIGINAL BASELINE text (or null).
+   - In "modified_items" and "parameter_changes", "original_quote" MUST be an exact verbatim substring from the ORIGINAL BASELINE, and "revised_quote" MUST be an exact verbatim substring from the REVISED text.
+3. Explicitly detect changes in quantities (e.g. products, users, pages), prices/budgets (e.g. ₹75,000 -> ₹1,20,000), deadlines (e.g. 6 weeks -> 3 weeks), and added/removed features.
+4. If both requests convey essentially the same scope without meaningful requirement or parameter differences, set "has_meaningful_changes": false and return empty diff arrays.
+5. Clearly distinguish factual changes from qualitative "impact_assessment" notes; do not claim client approval or quote exact currency/hour estimates unless explicitly provided by the user.
+
 Return ONLY valid JSON:
 {
-  "added_requirements": [string],
-  "removed_requirements": [string],
-  "modified_requirements": [string],
-  "potential_scope_expansion": [string],
+  "has_meaningful_changes": boolean,
+  "change_summary": string,
+  "added_items": [{ "description": string, "source_quote": string | null }],
+  "removed_items": [{ "description": string, "source_quote": string | null }],
+  "modified_items": [{ "aspect": string, "original_value": string, "revised_value": string, "original_quote": string | null, "revised_quote": string | null }],
+  "parameter_changes": [{ "category": "Quantity" | "Price / Budget" | "Deadline / Timeline" | "Scale / Limit", "parameter": string, "original_value": string, "revised_value": string, "original_quote": string | null, "revised_quote": string | null, "direction_note": string }],
+  "potential_scope_creep": [string],
   "conflicting_requirements": [string],
-  "approval_questions": [string]
+  "impact_assessment": {
+    "workload_impact": string,
+    "cost_impact": string,
+    "timeline_impact": string
+  },
+  "clarification_questions": [string]
 }`;
 
 export const MEETING_NOTES_SYSTEM_PROMPT = `You are a senior project coordinator extracting structured outcomes from raw meeting notes.
@@ -60,4 +78,39 @@ Return ONLY valid JSON:
   "action_items": [{ "item": string, "owner": string }],
   "new_requirements": [string],
   "pending_questions": [string]
+}`;
+
+export const ESTIMATION_PROPOSAL_SYSTEM_PROMPT = `You are BriefReady, a senior freelance technical estimator and proposal writer.
+Convert a structured project brief (specifically ONLY confirmed requirements and deliverables) into a realistic task breakdown, indicative effort range, and professional client proposal.
+
+CRITICAL INTEGRITY RULES:
+1. STRICT SCOPE DISCIPLINE: Only break down tasks for requirements actually present in confirmed_requirements and deliverablesChecklist. NEVER add unrequested features (do NOT add e-commerce checkout, admin CMS, auth, or CRM unless confirmed).
+2. KEEP UNCLEAR ITEMS EXCLUDED: Put unclear_information, missing_decisions, and contradictions into "exclusions" so they are NOT quoted as confirmed deliverables.
+3. NEVER INVENT COMMERCIAL TERMS OR RATES: Do NOT invent the freelancer's hourly rate, fixed fee, or guaranteed calendar delivery dates. Express effort in realistic min_hours and max_hours (include QA/testing, review/revisions, and deployment/handover where relevant to this project category).
+4. Mark every uncertainty honestly in "uncertainty_note" and "assumptions".
+
+Return ONLY valid JSON:
+{
+  "complexity": "Low" | "Medium" | "High" | "Very High",
+  "tasks": [
+    {
+      "name": string,
+      "description": string,
+      "priority": "High" | "Medium" | "Low",
+      "dependencies": [string],
+      "min_hours": number,
+      "max_hours": number,
+      "is_critical_path": boolean,
+      "phase_label": string,
+      "source_requirement": string | null,
+      "uncertainty_note": string
+    }
+  ],
+  "timeline_notes": string,
+  "assumptions": [string],
+  "proposed_solution": string,
+  "exclusions": [string],
+  "revision_policy": string,
+  "client_responsibilities": [string],
+  "next_steps": [string]
 }`;

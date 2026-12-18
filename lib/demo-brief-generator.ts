@@ -100,7 +100,7 @@ export function buildClientMessageDraft(
 }
 
 function detectProjectCategory(lower: string): ProjectCategory {
-  if (/(\be-?commerce\b|online store|\bskus?\b|product catalog|shopping cart|\bcheckout\b|clothing brand)/i.test(lower)) {
+  if (/(\be-?commerce\b|online store|\bskus?\b|product catalog|shopping cart|\bcheckout\b|clothing brand|ई-?कॉमर्स)/i.test(lower)) {
     return "E-Commerce";
   }
   if (/(\bportfolio\b|photographer|photography showcase|personal showcase)/i.test(lower)) {
@@ -109,7 +109,7 @@ function detectProjectCategory(lower: string): ProjectCategory {
   if (/(\bcollege\b|\buniversity\b|\bfest\b|event management|event portal|\bhackathon\b|\battendees\b)/i.test(lower)) {
     return /\bfest\b|event/i.test(lower) ? "Event Management System" : "College Project";
   }
-  if (/(mobile app|mobile application|\bios\b|\bandroid\b|app like instagram|push notifications?)/i.test(lower)) {
+  if (/(mobile app|mobile application|\bios\b|\bandroid\b|app like instagram|push notifications?|ऐप|एप्प|एप्लिकेशन)/i.test(lower)) {
     return "Mobile Application";
   }
   if (/(social media|marketing campaign|\breels\b|carousel posts?|influencer)/i.test(lower)) {
@@ -121,7 +121,7 @@ function detectProjectCategory(lower: string): ProjectCategory {
   if (/(ui\/?ux|wireframe|figma prototype|user interface design|user experience)/i.test(lower)) {
     return "UI/UX Design";
   }
-  if (/(graphic design|\blogo\b|\bbranding\b|\bposter\b|\bbrochure\b|brand identity)/i.test(lower)) {
+  if (/(graphic design|\blogo\b|\bbranding\b|\bposter\b|\bbrochure\b|brand identity|डिज़ाइन|डिजाइन|लोगो)/i.test(lower)) {
     return "Graphic Design";
   }
   if (/(content creation|video editing|youtube script|copywriting|blog articles)/i.test(lower)) {
@@ -142,16 +142,16 @@ function detectProjectCategory(lower: string): ProjectCategory {
   if (/(\bcompany\s+website\b|website\s+redesign|\brevamp\b.*\bwebsite\b|\bredesign\b.*\bwebsite\b|\bhomepage\b.*case studies)/i.test(lower)) {
     return "Website";
   }
-  if (/(\bcrm\b|\berp\b|customer management|inventory system|billing software|business software|coaching)/i.test(lower)) {
+  if (/(\bcrm\b|\berp\b|customer management|inventory system|billing software|business software|coaching|\bbill(?:ing)?\b|\binvoice\b|बिलिंग|सॉफ्टवेयर)/i.test(lower)) {
     return "Business Software";
   }
-  if (/(\bwebsite\b|\bweb\s*site\b|\bhomepage\b|\bredesign\b|\brevamp\b|landing page)/i.test(lower)) {
+  if (/(\bwebsite\b|\bweb\s*site\b|\bhomepage\b|\bredesign\b|\brevamp\b|landing page|वेबसाइट)/i.test(lower)) {
     return "Website";
   }
-  if (/(online business|startup|freelance|vyapar|dukaan)/i.test(lower)) {
+  if (/(online business|startup|freelance|vyapar|dukaan|दुकान|व्यापार|बिजनेस)/i.test(lower)) {
     return "Freelance Services";
   }
-  if (/(software|system|platform|portal|tool|app)/i.test(lower)) {
+  if (/(softwar(?:e)?|system|platform|portal|tool|app)/i.test(lower)) {
     return "Custom Software Idea";
   }
   return "General / Uncategorized";
@@ -871,11 +871,11 @@ export function analyzeRequestWithDemoRules(
       text,
     })),
     sourceMode: "demo-preview",
-    sourceNote: "Structured project analysis generated from the submitted request.",
+    sourceNote: "Rule-based heuristic preview generated without a live AI model call.",
     analysisProvider: {
       mode: "demo",
-      providerName: "BriefReady Analyzer",
-      note: "Structured brief extraction",
+      providerName: "Rule-Based Preview",
+      note: "Structured heuristic extraction (non-AI)",
     },
     generatedAt: new Date().toISOString(),
     originalRequestText: original,

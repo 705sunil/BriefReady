@@ -225,8 +225,14 @@ export function BriefResultsSection({
 
   async function handleDownloadPdf() {
     if (!brief) return;
-    await downloadBriefAsPdf(brief);
-    showToast("Downloaded multi-page PDF report");
+    try {
+      await downloadBriefAsPdf(brief);
+      showToast("Downloaded multi-page PDF report");
+    } catch (err) {
+      showToast(
+        err instanceof Error ? `PDF export failed: ${err.message}` : "PDF export failed"
+      );
+    }
   }
 
   // 1. Loading State
@@ -656,10 +662,10 @@ export function BriefResultsSection({
         />
 
         <EditableTextListCard
-          id="dependencies-constraints"
-          title="Dependencies & Constraints"
+          id="dependencies"
+          title="Dependencies"
           badgeText="Dependencies"
-          description="External inputs, credentials, and operational constraints required for execution."
+          description="External inputs, credentials, assets, and prerequisites required from the client."
           icon={Link2}
           accentTone="amber"
           addButtonLabel="Add dependency"
@@ -670,6 +676,25 @@ export function BriefResultsSection({
           onRemoveItem={(id) => onRemoveSimpleItem("dependencies", id)}
           getCopyText={() =>
             formatSimpleListSection("Dependencies", brief.dependencies)
+          }
+          onNotifyCopied={showToast}
+        />
+
+        <EditableTextListCard
+          id="project-constraints"
+          title="Project Constraints"
+          badgeText="Constraints"
+          description="Technical, budget, schedule, compliance, or operational boundaries."
+          icon={Compass}
+          accentTone="orange"
+          addButtonLabel="Add constraint"
+          emptyText="No constraints listed."
+          items={brief.projectConstraints}
+          onUpdateItem={(id, text) => onUpdateSimpleItem("projectConstraints", id, text)}
+          onAddItem={() => onAddSimpleItem("projectConstraints")}
+          onRemoveItem={(id) => onRemoveSimpleItem("projectConstraints", id)}
+          getCopyText={() =>
+            formatSimpleListSection("Project Constraints", brief.projectConstraints)
           }
           onNotifyCopied={showToast}
         />

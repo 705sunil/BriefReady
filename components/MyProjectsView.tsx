@@ -2,10 +2,7 @@
 
 import { useState } from "react";
 import {
-  AlertTriangle,
   Calculator,
-  Check,
-  Copy,
   Edit3,
   FileCheck2,
   FolderOpen,
@@ -15,14 +12,13 @@ import {
   NotebookPen,
   Plus,
   RotateCcw,
+  Share2,
   Trash2,
 } from "lucide-react";
-import { AutoResizeTextarea } from "@/components/AutoResizeTextarea";
-import { copyTextToClipboard } from "@/lib/clipboard";
-import {
-  buildInitialEstimateFromBrief,
-  generateProposalFromBrief,
-} from "@/lib/workspace-tools";
+import { ClientApprovalPanel } from "@/components/ClientApprovalPanel";
+import { EstimationWorkspacePanel } from "@/components/EstimationWorkspacePanel";
+import { ProposalGeneratorPanel } from "@/components/ProposalGeneratorPanel";
+import { ScopeDiffPanel } from "@/components/ScopeDiffPanel";
 import type { AnalysisModePreference } from "@/types/brief";
 import type {
   EstimationDraft,
@@ -31,13 +27,18 @@ import type {
   ProposalDocument,
   SavedProject,
   ScopeDiffReport,
+  SystemHealthStatus,
+  WorkspaceMode,
 } from "@/types/workspace";
 
 interface MyProjectsViewProps {
   projects: SavedProject[];
   activeProjectId: string | null;
+  workspaceMode: WorkspaceMode;
+  health: SystemHealthStatus;
   modePreference: AnalysisModePreference;
   onSelectProject: (id: string) => void;
+  onUpdateProject: (updatedProject: SavedProject) => void;
   onNewProjectFromAnalysis: () => void;
   onLoadProjectIntoEditor: (project: SavedProject) => void;
   onRenameProject: (id: string, name: string) => void;
@@ -46,12 +47,25 @@ interface MyProjectsViewProps {
   onSaveVersionSnapshot: (id: string, label?: string) => void;
   onRestoreVersion: (projectId: string, versionId: string) => void;
   onAddScopeDiff: (projectId: string, diff: ScopeDiffReport) => void;
+  onUpdateScopeDiff: (projectId: string, diff: ScopeDiffReport) => void;
+  onDeleteScopeDiff: (projectId: string, diffId: string) => void;
   onSaveProposal: (projectId: string, proposal: ProposalDocument) => void;
   onAddMeetingNotes: (projectId: string, analysis: MeetingNotesAnalysis) => void;
   onSaveEstimation: (projectId: string, estimate: EstimationDraft) => void;
+  onSaveEstimateAndProposal: (
+    projectId: string,
+    estimate: EstimationDraft,
+    proposal: ProposalDocument
+  ) => void;
 }
 
-type ProjectTab = "overview" | "scope-diff" | "proposal" | "meeting-notes" | "estimation";
+type ProjectTab =
+  | "overview"
+  | "scope-diff"
+  | "proposal"
+  | "meeting-notes"
+  | "estimation"
+  | "client-approval";
 
 const STATUS_STYLES: Record<ProjectStatus, string> = {
   Draft:
@@ -60,15 +74,26 @@ const STATUS_STYLES: Record<ProjectStatus, string> = {
     "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-300",
   "Ready for Proposal":
     "border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-300",
+  Shared:
+    "border-indigo-200 bg-indigo-50 text-indigo-800 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300",
+  "Under Review":
+    "border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-300",
+  "Changes Requested":
+    "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-300",
   Approved:
     "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300",
+  Revoked:
+    "border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-300",
 };
 
 export function MyProjectsView({
   projects,
   activeProjectId,
+  workspaceMode,
+  health,
   modePreference,
   onSelectProject,
+  onUpdateProject,
   onNewProjectFromAnalysis,
   onLoadProjectIntoEditor,
   onRenameProject,
@@ -77,9 +102,12 @@ export function MyProjectsView({
   onSaveVersionSnapshot,
   onRestoreVersion,
   onAddScopeDiff,
+  onUpdateScopeDiff,
+  onDeleteScopeDiff,
   onSaveProposal,
   onAddMeetingNotes,
   onSaveEstimation,
+  onSaveEstimateAndProposal,
 }: MyProjectsViewProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [activeTab, setActiveTab] = useState<ProjectTab>("overview");
@@ -87,15 +115,9 @@ export function MyProjectsView({
   const [renameValue, setRenameValue] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
-  const [revisedText, setRevisedText] = useState("");
-  const [diffLoading, setDiffLoading] = useState(false);
-  const [diffError, setDiffError] = useState<string | null>(null);
-
   const [notesInput, setNotesInput] = useState("");
   const [notesLoading, setNotesLoading] = useState(false);
   const [notesError, setNotesError] = useState<string | null>(null);
-
-  const [proposalCopied, setProposalCopied] = useState(false);
 
   const filteredProjects = projects.filter(
     (p) =>
@@ -105,36 +127,6 @@ export function MyProjectsView({
 
   const activeProject =
     projects.find((p) => p.id === activeProjectId) ?? projects[0] ?? null;
-
-  async function handleRunScopeDiff() {
-    if (!activeProject || revisedText.trim().length < 10) {
-      setDiffError("Paste a revised client request (at least 10 characters) to compare.");
-      return;
-    }
-    setDiffLoading(true);
-    setDiffError(null);
-    try {
-      const res = await fetch("/api/scope-diff", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          originalRequestText: activeProject.originalRequestText,
-          revisedRequestText: revisedText.trim(),
-          mode: modePreference,
-        }),
-      });
-      const data = (await res.json()) as { diff?: ScopeDiffReport; error?: string };
-      if (!res.ok || !data.diff) {
-        throw new Error(data.error || "Scope comparison failed.");
-      }
-      onAddScopeDiff(activeProject.id, data.diff);
-      setRevisedText("");
-    } catch (err) {
-      setDiffError(err instanceof Error ? err.message : "Failed to compare scope.");
-    } finally {
-      setDiffLoading(false);
-    }
-  }
 
   async function handleAnalyzeNotes() {
     if (!activeProject || notesInput.trim().length < 10) {
@@ -167,42 +159,6 @@ export function MyProjectsView({
       );
     } finally {
       setNotesLoading(false);
-    }
-  }
-
-  async function handleCopyProposal(proposal: ProposalDocument, projectName: string) {
-    const text = [
-      `PROJECT PROPOSAL: ${projectName}`,
-      "",
-      "## Project Overview",
-      proposal.projectOverview,
-      "",
-      "## Scope of Work",
-      ...proposal.scopeOfWork.map((s) => `- ${s}`),
-      "",
-      "## Deliverables",
-      ...proposal.deliverables.map((d) => `- ${d}`),
-      "",
-      "## Exclusions",
-      ...proposal.exclusions.map((e) => `- ${e}`),
-      "",
-      `## Timeline`,
-      proposal.timelineNote,
-      "",
-      `## Budget`,
-      proposal.budgetNote,
-      "",
-      "## Client Responsibilities",
-      ...proposal.clientResponsibilities.map((c) => `- ${c}`),
-      "",
-      "## Approval",
-      proposal.approvalSection,
-    ].join("\n");
-
-    const ok = await copyTextToClipboard(text);
-    if (ok) {
-      setProposalCopied(true);
-      setTimeout(() => setProposalCopied(false), 2000);
     }
   }
 
@@ -263,6 +219,9 @@ export function MyProjectsView({
                 const isActive = activeProject?.id === project.id;
                 const isRenaming = renamingId === project.id;
                 const isConfirmingDelete = confirmDeleteId === project.id;
+                const isDemoMode = workspaceMode === "demo";
+                const isProtectedDemoReadOnly =
+                  isDemoMode && project.id.startsWith("demo-seed-");
 
                 return (
                   <div
@@ -323,10 +282,23 @@ export function MyProjectsView({
                         </button>
                         <button
                           type="button"
-                          onClick={() => setConfirmDeleteId(project.id)}
-                          title="Delete project"
-                          aria-label={`Delete ${project.name}`}
-                          className="rounded-md p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/50 dark:hover:text-rose-400"
+                          onClick={() => {
+                            if (!isProtectedDemoReadOnly) {
+                              setConfirmDeleteId(project.id);
+                            }
+                          }}
+                          disabled={isProtectedDemoReadOnly}
+                          title={
+                            isProtectedDemoReadOnly
+                              ? "Sample project — restore in Settings"
+                              : "Delete project"
+                          }
+                          aria-label={
+                            isProtectedDemoReadOnly
+                              ? `${project.name} is a protected sample project`
+                              : `Delete ${project.name}`
+                          }
+                          className="rounded-md p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent disabled:hover:text-slate-400 dark:hover:bg-rose-950/50 dark:hover:text-rose-400"
                         >
                           <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                         </button>
@@ -334,11 +306,18 @@ export function MyProjectsView({
                     </div>
 
                     <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                      <span
-                        className={`rounded-full border px-2 py-0.5 font-semibold ${STATUS_STYLES[project.status]}`}
-                      >
-                        {project.status}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`rounded-full border px-2 py-0.5 font-semibold ${STATUS_STYLES[project.status]}`}
+                        >
+                          {project.status}
+                        </span>
+                        {project.id.startsWith("demo-seed-") && isDemoMode && (
+                          <span className="rounded-full border border-teal-200 bg-teal-50 px-2 py-0.5 text-[10px] font-semibold text-teal-800 dark:border-teal-800 dark:bg-teal-950/50 dark:text-teal-300">
+                            Sample
+                          </span>
+                        )}
+                      </div>
                       <span className="font-semibold text-teal-700 dark:text-teal-400">
                         {project.brief.completeness.score}% indicative
                       </span>
@@ -409,7 +388,11 @@ export function MyProjectsView({
                       <option value="Draft">Draft</option>
                       <option value="In Discovery">In Discovery</option>
                       <option value="Ready for Proposal">Ready for Proposal</option>
+                      <option value="Shared">Shared</option>
+                      <option value="Under Review">Under Review</option>
+                      <option value="Changes Requested">Changes Requested</option>
                       <option value="Approved">Approved</option>
+                      <option value="Revoked">Revoked</option>
                     </select>
 
                     <button
@@ -432,6 +415,7 @@ export function MyProjectsView({
                       { id: "proposal", label: "Proposal Generator", icon: FileCheck2 },
                       { id: "meeting-notes", label: "Meeting Notes", icon: NotebookPen },
                       { id: "estimation", label: "Estimation Assistant", icon: Calculator },
+                      { id: "client-approval", label: "Client Share & Approval", icon: Share2 },
                     ] as const
                   ).map((tab) => {
                     const Icon = tab.icon;
@@ -546,267 +530,24 @@ export function MyProjectsView({
 
               {/* TAB 2: Scope Change Detector */}
               {activeTab === "scope-diff" && (
-                <div className="space-y-4">
-                  <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs dark:border-slate-800 dark:bg-[#111a2e]">
-                    <h3 className="text-sm font-bold text-[#0b1f3a] dark:text-white">
-                      Compare Revised Client Request Against Original Scope
-                    </h3>
-                    <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                      Detect newly added, removed, modified, and conflicting requirements before approving scope changes.
-                    </p>
-
-                    <textarea
-                      value={revisedText}
-                      onChange={(e) => setRevisedText(e.target.value)}
-                      rows={5}
-                      placeholder="Paste the client's updated or revised message here..."
-                      className="mt-3 w-full rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs leading-relaxed text-[#0b1f3a] focus:border-teal-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
-                    />
-
-                    {diffError && (
-                      <p className="mt-2 text-xs font-medium text-rose-600 dark:text-rose-400">
-                        {diffError}
-                      </p>
-                    )}
-
-                    <div className="mt-3 flex justify-end">
-                      <button
-                        type="button"
-                        onClick={handleRunScopeDiff}
-                        disabled={diffLoading}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-[#0b1f3a] px-4 py-2 text-xs font-semibold text-white hover:bg-[#143460] disabled:opacity-60 dark:bg-teal-600 dark:hover:bg-teal-500"
-                      >
-                        {diffLoading ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                        ) : (
-                          <GitCompare className="h-3.5 w-3.5" aria-hidden="true" />
-                        )}
-                        Detect Scope Changes
-                      </button>
-                    </div>
-                  </div>
-
-                  {activeProject.scopeDiffs.map((diff) => (
-                    <div
-                      key={diff.id}
-                      className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs dark:border-slate-800 dark:bg-[#111a2e]"
-                    >
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-bold text-[#0b1f3a] dark:text-white">
-                          Scope Comparison
-                        </span>
-                        <span className="text-slate-400">
-                          {new Date(diff.analyzedAt).toLocaleString()}
-                        </span>
-                      </div>
-
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                        <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3 text-xs dark:border-emerald-900/60 dark:bg-emerald-950/20">
-                          <p className="font-bold text-emerald-900 dark:text-emerald-300">
-                            Newly Added ({diff.addedRequirements.length})
-                          </p>
-                          <ul className="mt-1.5 list-disc space-y-1 pl-4 text-slate-700 dark:text-slate-300">
-                            {diff.addedRequirements.length > 0 ? (
-                              diff.addedRequirements.map((i, idx) => <li key={idx}>{i}</li>)
-                            ) : (
-                              <li>None detected</li>
-                            )}
-                          </ul>
-                        </div>
-
-                        <div className="rounded-xl border border-rose-200 bg-rose-50/40 p-3 text-xs dark:border-rose-900/60 dark:bg-rose-950/20">
-                          <p className="font-bold text-rose-900 dark:text-rose-300">
-                            Removed / Omitted ({diff.removedRequirements.length})
-                          </p>
-                          <ul className="mt-1.5 list-disc space-y-1 pl-4 text-slate-700 dark:text-slate-300">
-                            {diff.removedRequirements.length > 0 ? (
-                              diff.removedRequirements.map((i, idx) => <li key={idx}>{i}</li>)
-                            ) : (
-                              <li>None detected</li>
-                            )}
-                          </ul>
-                        </div>
-
-                        <div className="rounded-xl border border-amber-200 bg-amber-50/40 p-3 text-xs dark:border-amber-900/60 dark:bg-amber-950/20">
-                          <p className="font-bold text-amber-900 dark:text-amber-300">
-                            Modified / Scope Expansion
-                          </p>
-                          <ul className="mt-1.5 list-disc space-y-1 pl-4 text-slate-700 dark:text-slate-300">
-                            {[...diff.modifiedRequirements, ...diff.potentialScopeExpansion]
-                              .length > 0 ? (
-                              [
-                                ...diff.modifiedRequirements,
-                                ...diff.potentialScopeExpansion,
-                              ].map((i, idx) => <li key={idx}>{i}</li>)
-                            ) : (
-                              <li>No expansions flagged</li>
-                            )}
-                          </ul>
-                        </div>
-
-                        <div className="rounded-xl border border-sky-200 bg-sky-50/40 p-3 text-xs dark:border-sky-900/60 dark:bg-sky-950/20">
-                          <p className="font-bold text-sky-900 dark:text-sky-300">
-                            Approval &amp; Conflict Check
-                          </p>
-                          <ul className="mt-1.5 list-disc space-y-1 pl-4 text-slate-700 dark:text-slate-300">
-                            {[...diff.conflictingRequirements, ...diff.approvalQuestions].map(
-                              (i, idx) => <li key={idx}>{i}</li>
-                            )}
-                          </ul>
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
+                <ScopeDiffPanel
+                  project={activeProject}
+                  modePreference={modePreference}
+                  onAddScopeDiff={onAddScopeDiff}
+                  onUpdateScopeDiff={onUpdateScopeDiff}
+                  onDeleteScopeDiff={onDeleteScopeDiff}
+                />
               )}
 
               {/* TAB 3: Proposal Generator */}
               {activeTab === "proposal" && (
-                <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs dark:border-slate-800 dark:bg-[#111a2e]">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
-                    <div>
-                      <h3 className="text-sm font-bold text-[#0b1f3a] dark:text-white">
-                        Project Proposal Generator
-                      </h3>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">
-                        Built strictly from your current brief. Unconfirmed timelines/budgets are never invented.
-                      </p>
-                    </div>
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onSaveProposal(
-                            activeProject.id,
-                            generateProposalFromBrief(activeProject.brief)
-                          )
-                        }
-                        className="rounded-xl bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500"
-                      >
-                        {activeProject.proposal ? "Regenerate Proposal" : "Generate Proposal"}
-                      </button>
-
-                      {activeProject.proposal && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleCopyProposal(
-                              activeProject.proposal!,
-                              activeProject.name
-                            )
-                          }
-                          className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-[#0b1f3a] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
-                        >
-                          {proposalCopied ? (
-                            <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-                          ) : (
-                            <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                          )}
-                          {proposalCopied ? "Copied" : "Copy Proposal"}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {activeProject.proposal ? (
-                    <div className="space-y-4 text-xs">
-                      <div>
-                        <span className="font-bold uppercase tracking-wider text-slate-400">
-                          Project Overview
-                        </span>
-                        <AutoResizeTextarea
-                          value={activeProject.proposal.projectOverview}
-                          onChange={(e) =>
-                            onSaveProposal(activeProject.id, {
-                              ...activeProject.proposal!,
-                              projectOverview: e.target.value,
-                            })
-                          }
-                          className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 text-xs text-[#0b1f3a] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
-                        />
-                      </div>
-
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                        <div className="rounded-xl border border-slate-200 p-3 dark:border-slate-800">
-                          <p className="font-bold text-[#0b1f3a] dark:text-white">Scope of Work</p>
-                          <ul className="mt-1.5 list-disc space-y-1 pl-4 text-slate-600 dark:text-slate-300">
-                            {activeProject.proposal.scopeOfWork.map((s, i) => (
-                              <li key={i}>{s}</li>
-                            ))}
-                          </ul>
-                        </div>
-                        <div className="rounded-xl border border-slate-200 p-3 dark:border-slate-800">
-                          <p className="font-bold text-[#0b1f3a] dark:text-white">Deliverables</p>
-                          <ul className="mt-1.5 list-disc space-y-1 pl-4 text-slate-600 dark:text-slate-300">
-                            {activeProject.proposal.deliverables.map((d, i) => (
-                              <li key={i}>{d}</li>
-                            ))}
-                          </ul>
-                        </div>
-                        <div className="rounded-xl border border-violet-200 bg-violet-50/30 p-3 dark:border-violet-900/60 dark:bg-violet-950/20">
-                          <p className="font-bold text-violet-900 dark:text-violet-300">Exclusions</p>
-                          <ul className="mt-1.5 list-disc space-y-1 pl-4 text-slate-600 dark:text-slate-300">
-                            {activeProject.proposal.exclusions.map((ex, i) => (
-                              <li key={i}>{ex}</li>
-                            ))}
-                          </ul>
-                        </div>
-                        <div className="rounded-xl border border-slate-200 p-3 dark:border-slate-800">
-                          <p className="font-bold text-[#0b1f3a] dark:text-white">
-                            Client Responsibilities
-                          </p>
-                          <ul className="mt-1.5 list-disc space-y-1 pl-4 text-slate-600 dark:text-slate-300">
-                            {activeProject.proposal.clientResponsibilities.map((c, i) => (
-                              <li key={i}>{c}</li>
-                            ))}
-                          </ul>
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                        <div>
-                          <span className="font-bold text-[#0b1f3a] dark:text-white">Timeline</span>
-                          <AutoResizeTextarea
-                            value={activeProject.proposal.timelineNote}
-                            onChange={(e) =>
-                              onSaveProposal(activeProject.id, {
-                                ...activeProject.proposal!,
-                                timelineNote: e.target.value,
-                              })
-                            }
-                            className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50/70 p-2 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
-                          />
-                        </div>
-                        <div>
-                          <span className="font-bold text-[#0b1f3a] dark:text-white">Budget</span>
-                          <AutoResizeTextarea
-                            value={activeProject.proposal.budgetNote}
-                            onChange={(e) =>
-                              onSaveProposal(activeProject.id, {
-                                ...activeProject.proposal!,
-                                budgetNote: e.target.value,
-                              })
-                            }
-                            className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50/70 p-2 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
-                          />
-                        </div>
-                      </div>
-
-                      <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3 dark:border-emerald-900/60 dark:bg-emerald-950/20">
-                        <p className="font-bold text-emerald-900 dark:text-emerald-300">
-                          Approval Section
-                        </p>
-                        <p className="mt-1 text-slate-700 dark:text-slate-300">
-                          {activeProject.proposal.approvalSection}
-                        </p>
-                      </div>
-                    </div>
-                  ) : (
-                    <p className="py-6 text-center text-xs text-slate-500 dark:text-slate-400">
-                      Click <strong>Generate Proposal</strong> to convert your edited brief into an editable proposal draft.
-                    </p>
-                  )}
-                </div>
+                <ProposalGeneratorPanel
+                  project={activeProject}
+                  modePreference={modePreference}
+                  onSaveProposal={onSaveProposal}
+                  onSaveEstimateAndProposal={onSaveEstimateAndProposal}
+                  onSwitchToEstimation={() => setActiveTab("estimation")}
+                />
               )}
 
               {/* TAB 4: Meeting Notes Analyzer */}
@@ -858,8 +599,28 @@ export function MyProjectsView({
                   {activeProject.meetingNotes.map((note) => (
                     <div
                       key={note.id}
-                      className="grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-2xs dark:border-slate-800 dark:bg-[#111a2e] sm:grid-cols-2"
+                      className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-2xs dark:border-slate-800 dark:bg-[#111a2e]"
                     >
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5 dark:border-slate-800">
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold text-[#0b1f3a] dark:text-white">
+                            Meeting Notes Summary
+                          </span>
+                          <span
+                            className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                              note.sourceMode === "ai"
+                                ? "border-indigo-200 bg-indigo-50 text-indigo-800 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300"
+                                : "border-slate-200 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                            }`}
+                          >
+                            {note.sourceMode === "ai" ? "AI Analysis" : "Rule-Based Preview"}
+                          </span>
+                        </div>
+                        <span className="text-slate-400">
+                          {new Date(note.analyzedAt).toLocaleString()}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <div className="rounded-xl bg-emerald-50/50 p-3 dark:bg-emerald-950/20">
                         <p className="font-bold text-emerald-900 dark:text-emerald-300">Decisions</p>
                         <ul className="mt-1.5 list-disc space-y-1 pl-4 text-slate-700 dark:text-slate-300">
@@ -911,6 +672,7 @@ export function MyProjectsView({
                           )}
                         </ul>
                       </div>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -918,147 +680,23 @@ export function MyProjectsView({
 
               {/* TAB 5: Estimation Assistant */}
               {activeTab === "estimation" && (
-                <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs dark:border-slate-800 dark:bg-[#111a2e]">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="text-sm font-bold text-[#0b1f3a] dark:text-white">
-                          Estimation Assistant
-                        </h3>
-                        <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
-                          Indicative Estimate — Not a Client Commitment
-                        </span>
-                      </div>
-                      <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                        Editable scoping estimate showing complexity, assumptions, and missing pricing inputs.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onSaveEstimation(
-                          activeProject.id,
-                          buildInitialEstimateFromBrief(activeProject.brief)
-                        )
-                      }
-                      className="rounded-xl bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500"
-                    >
-                      {activeProject.estimation ? "Recalculate Draft" : "Generate Indicative Estimate"}
-                    </button>
-                  </div>
+                <EstimationWorkspacePanel
+                  project={activeProject}
+                  modePreference={modePreference}
+                  onSaveEstimation={onSaveEstimation}
+                  onSaveEstimateAndProposal={onSaveEstimateAndProposal}
+                  onSwitchToProposal={() => setActiveTab("proposal")}
+                />
+              )}
 
-                  {activeProject.estimation ? (
-                    <div className="space-y-4 text-xs">
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                        <div>
-                          <label className="font-bold text-[#0b1f3a] dark:text-white">Complexity</label>
-                          <select
-                            value={activeProject.estimation.complexity}
-                            onChange={(e) =>
-                              onSaveEstimation(activeProject.id, {
-                                ...activeProject.estimation!,
-                                complexity: e.target.value as EstimationDraft["complexity"],
-                              })
-                            }
-                            className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 p-2 font-semibold text-[#0b1f3a] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
-                          >
-                            <option value="Low">Low</option>
-                            <option value="Medium">Medium</option>
-                            <option value="High">High</option>
-                            <option value="Very High">Very High</option>
-                          </select>
-                        </div>
-
-                        <div>
-                          <label className="font-bold text-[#0b1f3a] dark:text-white">
-                            Development Effort (Indicative)
-                          </label>
-                          <input
-                            type="text"
-                            value={activeProject.estimation.effortRange}
-                            onChange={(e) =>
-                              onSaveEstimation(activeProject.id, {
-                                ...activeProject.estimation!,
-                                effortRange: e.target.value,
-                              })
-                            }
-                            className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 p-2 text-[#0b1f3a] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="font-bold text-[#0b1f3a] dark:text-white">
-                            Possible Duration (Indicative)
-                          </label>
-                          <input
-                            type="text"
-                            value={activeProject.estimation.durationRange}
-                            onChange={(e) =>
-                              onSaveEstimation(activeProject.id, {
-                                ...activeProject.estimation!,
-                                durationRange: e.target.value,
-                              })
-                            }
-                            className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 p-2 text-[#0b1f3a] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="font-bold text-[#0b1f3a] dark:text-white">
-                            Indicative Cost Range (e.g. ₹ or $)
-                          </label>
-                          <input
-                            type="text"
-                            value={activeProject.estimation.costRange}
-                            onChange={(e) =>
-                              onSaveEstimation(activeProject.id, {
-                                ...activeProject.estimation!,
-                                costRange: e.target.value,
-                              })
-                            }
-                            className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 p-2 text-[#0b1f3a] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
-                          />
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                        <div className="rounded-xl border border-amber-200 bg-amber-50/40 p-3 dark:border-amber-900/60 dark:bg-amber-950/20">
-                          <p className="flex items-center gap-1.5 font-bold text-amber-900 dark:text-amber-300">
-                            <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-                            Missing Info Needed for Exact Quote
-                          </p>
-                          <ul className="mt-1.5 list-disc space-y-1 pl-4 text-slate-700 dark:text-slate-300">
-                            {activeProject.estimation.missingForAccurateEstimate.length > 0 ? (
-                              activeProject.estimation.missingForAccurateEstimate.map((m, i) => (
-                                <li key={i}>{m}</li>
-                              ))
-                            ) : (
-                              <li>Core readiness items confirmed</li>
-                            )}
-                          </ul>
-                        </div>
-
-                        <div className="rounded-xl border border-violet-200 bg-violet-50/40 p-3 dark:border-violet-900/60 dark:bg-violet-950/20">
-                          <p className="font-bold text-violet-900 dark:text-violet-300">
-                            Assumptions &amp; Dependencies
-                          </p>
-                          <ul className="mt-1.5 list-disc space-y-1 pl-4 text-slate-700 dark:text-slate-300">
-                            {[
-                              ...activeProject.estimation.assumptions,
-                              ...activeProject.estimation.dependencies,
-                            ].map((item, i) => (
-                              <li key={i}>{item}</li>
-                            ))}
-                          </ul>
-                        </div>
-                      </div>
-                    </div>
-                  ) : (
-                    <p className="py-6 text-center text-xs text-slate-500 dark:text-slate-400">
-                      Click <strong>Generate Indicative Estimate</strong> to draft editable effort, duration, and cost ranges.
-                    </p>
-                  )}
-                </div>
+              {/* TAB 6: Client Collaboration & Approval */}
+              {activeTab === "client-approval" && (
+                <ClientApprovalPanel
+                  project={activeProject}
+                  health={health}
+                  isDemoMode={workspaceMode === "demo"}
+                  onUpdateProject={onUpdateProject}
+                />
               )}
             </section>
           )}

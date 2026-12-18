@@ -4,11 +4,16 @@ import { SCOPE_DIFF_SYSTEM_PROMPT } from "@/lib/ai/prompts";
 import { AiProviderError, callStructuredAi, getAiRuntimeConfig } from "@/lib/ai/provider";
 import { ScopeDiffAiSchema } from "@/lib/ai/schemas";
 import { checkRateLimit } from "@/lib/rate-limit";
-import { analyzeScopeDiffWithDemoRules } from "@/lib/workspace-tools";
+import { validateProjectRequest } from "@/lib/request-validator";
+import {
+  analyzeScopeDiffWithDemoRules,
+  mapAiScopeDiffToReport,
+} from "@/lib/scope-diff-engine";
 
 const ScopeDiffBodySchema = z.object({
-  originalRequestText: z.string().min(5),
-  revisedRequestText: z.string().min(5).max(15_000),
+  originalRequestText: z.string().min(5).max(20_000),
+  revisedRequestText: z.string().min(1).max(15_000),
+  baselineSource: z.enum(["original-request", "approved-brief"]).default("original-request"),
   mode: z.enum(["auto", "ai", "demo"]).default("auto"),
 });
 
@@ -26,12 +31,42 @@ export async function POST(req: NextRequest) {
   const parsed = ScopeDiffBodySchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
-      { error: "Provide both original and revised client requests (up to 15,000 chars)." },
+      { error: "Provide both a valid baseline and revised client request (up to 15,000 chars)." },
       { status: 400 }
     );
   }
 
-  const { originalRequestText, revisedRequestText, mode } = parsed.data;
+  const { originalRequestText, revisedRequestText, baselineSource, mode } = parsed.data;
+  const validation = validateProjectRequest(revisedRequestText);
+  if (!validation.isProcessable) {
+    return NextResponse.json(
+      {
+        code: "INVALID_PROJECT_REQUEST",
+        classification: validation.classification,
+        headline: validation.headline,
+        error: validation.reason,
+        suggestion: validation.suggestion,
+      },
+      { status: 422 }
+    );
+  }
+
+  const trimmedBaseline = originalRequestText.trim();
+  const trimmedRevised = revisedRequestText.trim();
+
+  // Identical requests do not need an AI call—handle deterministically & honestly
+  if (
+    trimmedBaseline.replace(/\s+/g, " ").toLowerCase() ===
+    trimmedRevised.replace(/\s+/g, " ").toLowerCase()
+  ) {
+    const diff = analyzeScopeDiffWithDemoRules(
+      trimmedBaseline,
+      trimmedRevised,
+      baselineSource
+    );
+    return NextResponse.json({ diff });
+  }
+
   const aiCfg = getAiRuntimeConfig();
   const shouldUseAi = mode === "ai" || (mode === "auto" && Boolean(aiCfg.provider && aiCfg.apiKey));
 
@@ -39,24 +74,20 @@ export async function POST(req: NextRequest) {
     try {
       const result = await callStructuredAi({
         systemPrompt: SCOPE_DIFF_SYSTEM_PROMPT,
-        userPrompt: `ORIGINAL REQUEST:\n${originalRequestText}\n\nREVISED REQUEST:\n${revisedRequestText}`,
+        userPrompt: `BASELINE SOURCE (${baselineSource}):\n${trimmedBaseline}\n\nREVISED REQUEST:\n${trimmedRevised}`,
         schema: ScopeDiffAiSchema,
+        signal: req.signal,
       });
 
-      return NextResponse.json({
-        diff: {
-          id: `diff-ai-${Date.now()}`,
-          revisedRequestText,
-          analyzedAt: new Date().toISOString(),
-          sourceMode: "ai",
-          addedRequirements: result.data.added_requirements,
-          removedRequirements: result.data.removed_requirements,
-          modifiedRequirements: result.data.modified_requirements,
-          potentialScopeExpansion: result.data.potential_scope_expansion,
-          conflictingRequirements: result.data.conflicting_requirements,
-          approvalQuestions: result.data.approval_questions,
-        },
+      const diff = mapAiScopeDiffToReport({
+        payload: result.data,
+        baselineText: trimmedBaseline,
+        revisedRequestText: trimmedRevised,
+        baselineSource,
+        provider: result.provider,
       });
+
+      return NextResponse.json({ diff });
     } catch (error) {
       if (error instanceof AiProviderError) {
         return NextResponse.json({ error: error.message, code: error.code }, { status: error.status });
@@ -65,6 +96,10 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  const diff = analyzeScopeDiffWithDemoRules(originalRequestText, revisedRequestText);
+  const diff = analyzeScopeDiffWithDemoRules(
+    trimmedBaseline,
+    trimmedRevised,
+    baselineSource
+  );
   return NextResponse.json({ diff });
 }

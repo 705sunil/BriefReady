@@ -1,6 +1,13 @@
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
+import { normalizeProposalDocument } from "@/lib/estimation-proposal-engine";
+import { normalizeScopeDiffReport } from "@/lib/scope-diff-engine";
 import type { ProjectBrief } from "@/types/brief";
+import type {
+  EstimationDraft,
+  ProposalDocument,
+  ScopeDiffReport,
+} from "@/types/workspace";
 
 /**
  * Multi-page consultancy-grade PDF report generator using jsPDF + jspdf-autotable.
@@ -161,6 +168,8 @@ function drawWorkflowDiagram(
   return y + 26;
 }
 
+const TABLE_MARGIN = { top: 22, right: 14, bottom: 22, left: 14 };
+
 function getLastAutoTableY(doc: jsPDF, fallbackY: number): number {
   const withTable = doc as jsPDF & { lastAutoTable?: { finalY?: number } };
   return (withTable.lastAutoTable?.finalY ?? fallbackY) + 9;
@@ -199,10 +208,10 @@ export async function generateBriefPdfDoc(brief: ProjectBrief): Promise<jsPDF> {
   doc.setTextColor(203, 213, 225);
   const modeLabel =
     brief.sourceMode === "ai"
-      ? `${brief.analysisProvider.providerName} Analysis`
-      : "BriefReady Project Analysis";
+      ? `${brief.analysisProvider.providerName} (AI Analysis)`
+      : "Rule-Based Preview (Non-AI)";
   doc.text(
-    `Category: ${brief.projectCategory}   |   Generated: ${new Date(brief.generatedAt).toLocaleDateString()}`,
+    `Category: ${brief.projectCategory}   |   ${modeLabel}   |   Generated: ${new Date(brief.generatedAt).toLocaleDateString()}`,
     14,
     Math.min(metaLineY, 62)
   );
@@ -287,6 +296,7 @@ export async function generateBriefPdfDoc(brief: ProjectBrief): Promise<jsPDF> {
   const readinessConfirmed = brief.readinessChecklist.filter((r) => r.completed).length;
   autoTable(doc, {
     startY: y,
+    margin: TABLE_MARGIN,
     theme: "grid",
     styles: {
       font: fontFamily,
@@ -368,6 +378,7 @@ export async function generateBriefPdfDoc(brief: ProjectBrief): Promise<jsPDF> {
   if (brief.completeness.whyNotHigher.length > 0 || brief.completeness.toImprove.length > 0) {
     autoTable(doc, {
       startY: y,
+      margin: TABLE_MARGIN,
       showHead: "everyPage",
       rowPageBreak: "avoid",
       styles: {
@@ -399,6 +410,7 @@ export async function generateBriefPdfDoc(brief: ProjectBrief): Promise<jsPDF> {
   y = drawSectionHeading(doc, fontFamily, "2. Confirmed Requirements & Evidence", y);
   autoTable(doc, {
     startY: y,
+    margin: TABLE_MARGIN,
     showHead: "everyPage",
     rowPageBreak: "avoid",
     styles: {
@@ -411,9 +423,8 @@ export async function generateBriefPdfDoc(brief: ProjectBrief): Promise<jsPDF> {
     headStyles: { fillColor: [5, 150, 105], textColor: 255, fontStyle: "bold" },
     columnStyles: {
       0: { cellWidth: 10 },
-      1: { cellWidth: 74 },
       2: { cellWidth: 26 },
-      3: { cellWidth: 72 },
+      3: { cellWidth: 68 },
     },
     head: [["#", "Requirement", "Evidence", "Original Quote"]],
     body:
@@ -434,6 +445,7 @@ export async function generateBriefPdfDoc(brief: ProjectBrief): Promise<jsPDF> {
   y = drawSectionHeading(doc, fontFamily, "3. Unclear Information", y);
   autoTable(doc, {
     startY: y,
+    margin: TABLE_MARGIN,
     showHead: "everyPage",
     rowPageBreak: "avoid",
     styles: {
@@ -459,6 +471,7 @@ export async function generateBriefPdfDoc(brief: ProjectBrief): Promise<jsPDF> {
   y = drawSectionHeading(doc, fontFamily, "4. Missing Decisions", y);
   autoTable(doc, {
     startY: y,
+    margin: TABLE_MARGIN,
     showHead: "everyPage",
     rowPageBreak: "avoid",
     styles: {
@@ -486,6 +499,7 @@ export async function generateBriefPdfDoc(brief: ProjectBrief): Promise<jsPDF> {
   y = drawSectionHeading(doc, fontFamily, "5. Original Request Evidence", y);
   autoTable(doc, {
     startY: y,
+    margin: TABLE_MARGIN,
     showHead: "everyPage",
     rowPageBreak: "avoid",
     styles: {
@@ -513,6 +527,7 @@ export async function generateBriefPdfDoc(brief: ProjectBrief): Promise<jsPDF> {
   y = drawSectionHeading(doc, fontFamily, "6. Deliverables Checklist", y);
   autoTable(doc, {
     startY: y,
+    margin: TABLE_MARGIN,
     showHead: "everyPage",
     rowPageBreak: "avoid",
     styles: {
@@ -539,6 +554,7 @@ export async function generateBriefPdfDoc(brief: ProjectBrief): Promise<jsPDF> {
   y = drawSectionHeading(doc, fontFamily, "7. Risk Assessment Matrix", y);
   autoTable(doc, {
     startY: y,
+    margin: TABLE_MARGIN,
     showHead: "everyPage",
     rowPageBreak: "avoid",
     styles: {
@@ -551,8 +567,7 @@ export async function generateBriefPdfDoc(brief: ProjectBrief): Promise<jsPDF> {
     headStyles: { fillColor: [190, 18, 60], textColor: 255, fontStyle: "bold" },
     columnStyles: {
       0: { cellWidth: 22, fontStyle: "bold" },
-      1: { cellWidth: 48 },
-      2: { cellWidth: 66 },
+      1: { cellWidth: 47 },
       3: { cellWidth: 46 },
     },
     head: [["Severity", "Potential Scope Risk", "Why It Matters", "Related Evidence"]],
@@ -580,6 +595,7 @@ export async function generateBriefPdfDoc(brief: ProjectBrief): Promise<jsPDF> {
   y = drawSectionHeading(doc, fontFamily, "8. Priority Actions", y);
   autoTable(doc, {
     startY: y,
+    margin: TABLE_MARGIN,
     showHead: "everyPage",
     rowPageBreak: "avoid",
     styles: {
@@ -608,6 +624,7 @@ export async function generateBriefPdfDoc(brief: ProjectBrief): Promise<jsPDF> {
   y = drawSectionHeading(doc, fontFamily, "9. Client Clarification Questions", y);
   autoTable(doc, {
     startY: y,
+    margin: TABLE_MARGIN,
     showHead: "everyPage",
     rowPageBreak: "avoid",
     styles: {
@@ -618,15 +635,17 @@ export async function generateBriefPdfDoc(brief: ProjectBrief): Promise<jsPDF> {
       lineColor: [226, 232, 240],
     },
     headStyles: { fillColor: [2, 132, 199], textColor: 255, fontStyle: "bold" },
-    columnStyles: { 0: { cellWidth: 20 }, 3: { cellWidth: 24 } },
-    head: [["Priority", "Question", "Reason to Clarify", "Status"]],
+    columnStyles: { 0: { cellWidth: 20 }, 3: { cellWidth: 32 } },
+    head: [["Priority", "Question", "Reason to Clarify", "Status & Notes"]],
     body:
       brief.questionsForClient.length > 0
         ? brief.questionsForClient.map((q) => [
             q.priority,
             safeText(q.question),
             safeText(q.reason),
-            q.status,
+            q.answerNotes?.trim()
+              ? `${q.status} — ${safeText(q.answerNotes)}`
+              : q.status,
           ])
         : [["-", "No questions listed", "-", "-"]],
   });
@@ -650,6 +669,7 @@ export async function generateBriefPdfDoc(brief: ProjectBrief): Promise<jsPDF> {
   ];
   autoTable(doc, {
     startY: y,
+    margin: TABLE_MARGIN,
     showHead: "everyPage",
     rowPageBreak: "avoid",
     styles: {
@@ -670,6 +690,7 @@ export async function generateBriefPdfDoc(brief: ProjectBrief): Promise<jsPDF> {
   y = drawSectionHeading(doc, fontFamily, "11. Recommended Next Steps", y);
   autoTable(doc, {
     startY: y,
+    margin: TABLE_MARGIN,
     showHead: "everyPage",
     rowPageBreak: "avoid",
     styles: {
@@ -689,6 +710,64 @@ export async function generateBriefPdfDoc(brief: ProjectBrief): Promise<jsPDF> {
             safeText(s.text),
           ])
         : [["1", "Confirm missing decisions and client questions before quoting."]],
+  });
+  y = getLastAutoTableY(doc, y);
+
+  // Project Readiness Checklist
+  y = drawSectionHeading(doc, fontFamily, "12. Project Readiness Checklist", y);
+  autoTable(doc, {
+    startY: y,
+    margin: TABLE_MARGIN,
+    showHead: "everyPage",
+    rowPageBreak: "avoid",
+    styles: {
+      font: fontFamily,
+      fontSize: 8.5,
+      cellPadding: 2.8,
+      overflow: "linebreak",
+      lineColor: [226, 232, 240],
+    },
+    headStyles: { fillColor: [13, 148, 136], textColor: 255, fontStyle: "bold" },
+    columnStyles: {
+      0: { cellWidth: 36, fontStyle: "bold" },
+      1: { cellWidth: 26 },
+      2: { cellWidth: 28 },
+    },
+    head: [["Readiness Area", "Status", "Source", "Evidence / Confirmation Note"]],
+    body:
+      brief.readinessChecklist.length > 0
+        ? brief.readinessChecklist.map((r) => [
+            safeText(r.label),
+            r.completed ? "Confirmed" : "Open",
+            r.confirmedBy === "user"
+              ? "User confirmed"
+              : r.confirmedBy === "request"
+                ? "From request"
+                : "Pending",
+            safeText(r.evidenceNote),
+          ])
+        : [["-", "Not specified", "-", "-"]],
+  });
+  y = getLastAutoTableY(doc, y);
+
+  // Client Communication Draft
+  y = drawSectionHeading(doc, fontFamily, "13. Client Communication Draft", y);
+  autoTable(doc, {
+    startY: y,
+    margin: TABLE_MARGIN,
+    showHead: "everyPage",
+    rowPageBreak: "avoid",
+    styles: {
+      font: fontFamily,
+      fontSize: 8.5,
+      cellPadding: 3.5,
+      overflow: "linebreak",
+      lineColor: [226, 232, 240],
+      fillColor: [248, 250, 252],
+    },
+    headStyles: { fillColor: [2, 132, 199], textColor: 255, fontStyle: "bold" },
+    head: [["Prepared Follow-Up Message"]],
+    body: [[safeText(brief.clientMessageDraft, "No message draft prepared.")]],
   });
 
   // Add running Header & Page X of Y Footer on pages 2..N
@@ -744,4 +823,576 @@ export async function downloadBriefAsPdf(brief: ProjectBrief): Promise<void> {
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-|-$/g, "") || "briefready-project-brief";
   doc.save(`${slug}.pdf`);
+}
+
+export async function generateScopeDiffPdfDoc(
+  projectName: string,
+  rawDiff: ScopeDiffReport,
+  fallbackBaselineText = ""
+): Promise<jsPDF> {
+  const diff = normalizeScopeDiffReport(rawDiff, fallbackBaselineText);
+  const fonts = await loadDejaVuFonts();
+  const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+  const fontFamily = registerFonts(doc, fonts);
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+
+  // Header Banner
+  doc.setFillColor(11, 31, 58);
+  doc.rect(0, 0, pageWidth, 46, "F");
+  doc.setFillColor(13, 148, 136);
+  doc.rect(0, 46, pageWidth, 2, "F");
+
+  doc.setFont(fontFamily, "bold");
+  doc.setFontSize(9.5);
+  doc.setTextColor(94, 234, 212);
+  doc.text("BRIEFREADY  |  INTELLIGENT SCOPE CHANGE COMPARISON", 14, 15);
+
+  doc.setFont(fontFamily, "bold");
+  doc.setFontSize(16);
+  doc.setTextColor(255, 255, 255);
+  doc.text(safeText(projectName).slice(0, 62), 14, 27);
+
+  doc.setFont(fontFamily, "normal");
+  doc.setFontSize(8.5);
+  doc.setTextColor(203, 213, 225);
+  const engineLabel =
+    diff.sourceMode === "ai"
+      ? `AI Analysis (${diff.providerName ?? "AI"})`
+      : "Rule-Based Preview (Non-AI)";
+  const baselineLabel =
+    diff.baselineSource === "approved-brief"
+      ? "Approved Brief Scope"
+      : "Original Client Request";
+  doc.text(
+    `Baseline: ${baselineLabel}   |   ${engineLabel}   |   Analyzed: ${new Date(diff.analyzedAt).toLocaleString()}`,
+    14,
+    38
+  );
+
+  let y = 56;
+  doc.setFillColor(248, 250, 252);
+  doc.setDrawColor(226, 232, 240);
+  const sumLines = doc.splitTextToSize(safeText(diff.changeSummary), pageWidth - 36);
+  const sumHeight = Math.max(18, sumLines.length * 4.8 + 10);
+  doc.roundedRect(14, y, pageWidth - 28, sumHeight, 2.5, 2.5, "FD");
+  doc.setFont(fontFamily, "bold");
+  doc.setFontSize(8.5);
+  doc.setTextColor(13, 148, 136);
+  doc.text("CHANGE SUMMARY (DETECTED FACTS)", 18, y + 6.5);
+  doc.setFont(fontFamily, "normal");
+  doc.setFontSize(9);
+  doc.setTextColor(30, 41, 59);
+  doc.text(sumLines, 18, y + 12.5);
+  y += sumHeight + 8;
+
+  // 1. Quantity, Price, Budget & Deadline Parameter Shifts
+  y = drawSectionHeading(
+    doc,
+    fontFamily,
+    "1. Quantity, Price, Budget & Deadline Shifts (Factual Side-by-Side)",
+    y
+  );
+  autoTable(doc, {
+    startY: y,
+    margin: TABLE_MARGIN,
+    showHead: "everyPage",
+    rowPageBreak: "avoid",
+    styles: {
+      font: fontFamily,
+      fontSize: 8.2,
+      cellPadding: 2.6,
+      overflow: "linebreak",
+      lineColor: [226, 232, 240],
+    },
+    headStyles: { fillColor: [11, 31, 58], textColor: 255, fontStyle: "bold" },
+    columnStyles: {
+      0: { cellWidth: 28, fontStyle: "bold" },
+      1: { cellWidth: 32 },
+      2: { cellWidth: 38 },
+      3: { cellWidth: 38 },
+    },
+    head: [["Category", "Parameter", "Original Value", "Revised Value", "Delta / Notes"]],
+    body:
+      diff.parameterChanges.length > 0
+        ? diff.parameterChanges.map((p) => [
+            safeText(p.category),
+            safeText(p.parameter),
+            safeText(p.originalValue),
+            safeText(p.revisedValue),
+            safeText(p.directionNote),
+          ])
+        : [["-", "No quantity, budget, or deadline shifts detected", "-", "-", "-"]],
+  });
+  y = getLastAutoTableY(doc, y);
+
+  // 2. Added & Removed Requirements (with Verified Source Quotes)
+  y = drawSectionHeading(
+    doc,
+    fontFamily,
+    "2. Added & Removed Requirements (Verified Source Quotes)",
+    y
+  );
+  const addRemoveRows: string[][] = [
+    ...diff.addedItems.map((a) => [
+      "Added",
+      safeText(a.description),
+      a.sourceQuote
+        ? `${a.verified ? "[Verified in Revised]" : "[Unverified]"} "${safeText(a.sourceQuote)}"`
+        : "No verbatim quote",
+    ]),
+    ...diff.removedItems.map((r) => [
+      "Removed",
+      safeText(r.description),
+      r.sourceQuote
+        ? `${r.verified ? "[Verified in Baseline]" : "[Unverified]"} "${safeText(r.sourceQuote)}"`
+        : "No verbatim quote",
+    ]),
+  ];
+  autoTable(doc, {
+    startY: y,
+    margin: TABLE_MARGIN,
+    showHead: "everyPage",
+    rowPageBreak: "avoid",
+    styles: {
+      font: fontFamily,
+      fontSize: 8.2,
+      cellPadding: 2.6,
+      overflow: "linebreak",
+      lineColor: [226, 232, 240],
+    },
+    headStyles: { fillColor: [5, 150, 105], textColor: 255, fontStyle: "bold" },
+    columnStyles: { 0: { cellWidth: 22, fontStyle: "bold" }, 1: { cellWidth: 74 } },
+    head: [["Change", "Requirement", "Verified Source Quote"]],
+    body: addRemoveRows.length > 0 ? addRemoveRows : [["-", "None detected", "-"]],
+  });
+  y = getLastAutoTableY(doc, y);
+
+  // 3. Modified Requirements (Side-by-Side)
+  y = drawSectionHeading(doc, fontFamily, "3. Modified Requirements (Side-by-Side)", y);
+  autoTable(doc, {
+    startY: y,
+    margin: TABLE_MARGIN,
+    showHead: "everyPage",
+    rowPageBreak: "avoid",
+    styles: {
+      font: fontFamily,
+      fontSize: 8.2,
+      cellPadding: 2.6,
+      overflow: "linebreak",
+      lineColor: [226, 232, 240],
+    },
+    headStyles: { fillColor: [217, 119, 6], textColor: 255, fontStyle: "bold" },
+    columnStyles: { 0: { cellWidth: 36, fontStyle: "bold" }, 1: { cellWidth: 72 } },
+    head: [["Aspect", "Original Baseline", "Revised Request"]],
+    body:
+      diff.modifiedItems.length > 0
+        ? diff.modifiedItems.map((m) => [
+            safeText(m.aspect),
+            safeText(m.originalValue),
+            safeText(m.revisedValue),
+          ])
+        : [["-", "No clause-level modifications", "-"]],
+  });
+  y = getLastAutoTableY(doc, y);
+
+  // 4. Indicative Impact Assessment & Potential Scope Creep
+  y = drawSectionHeading(
+    doc,
+    fontFamily,
+    "4. Indicative Impact & Scope Creep Assessment (Unapproved Estimate)",
+    y
+  );
+  autoTable(doc, {
+    startY: y,
+    margin: TABLE_MARGIN,
+    showHead: "everyPage",
+    rowPageBreak: "avoid",
+    styles: {
+      font: fontFamily,
+      fontSize: 8.2,
+      cellPadding: 2.6,
+      overflow: "linebreak",
+      lineColor: [226, 232, 240],
+    },
+    headStyles: { fillColor: [109, 40, 217], textColor: 255, fontStyle: "bold" },
+    columnStyles: { 0: { cellWidth: 38, fontStyle: "bold" } },
+    head: [["Dimension", "Indicative Assessment (Confirm Before Quoting)"]],
+    body: [
+      ["Disclaimer", safeText(diff.impactAssessment.disclaimer)],
+      ["Workload Impact", safeText(diff.impactAssessment.workloadImpact)],
+      ["Cost Impact", safeText(diff.impactAssessment.costImpact)],
+      ["Timeline Impact", safeText(diff.impactAssessment.timelineImpact)],
+      ...(diff.potentialScopeExpansion.length > 0
+        ? diff.potentialScopeExpansion.map((s, idx) => [`Scope Creep #${idx + 1}`, safeText(s)])
+        : [["Scope Creep", "None flagged"]]),
+      ...(diff.conflictingRequirements.length > 0
+        ? diff.conflictingRequirements.map((c, idx) => [`Conflict #${idx + 1}`, safeText(c)])
+        : []),
+    ],
+  });
+  y = getLastAutoTableY(doc, y);
+
+  // 5. Clarification Questions
+  y = drawSectionHeading(doc, fontFamily, "5. Clarification Questions Before Approval", y);
+  autoTable(doc, {
+    startY: y,
+    margin: TABLE_MARGIN,
+    showHead: "everyPage",
+    rowPageBreak: "avoid",
+    styles: {
+      font: fontFamily,
+      fontSize: 8.2,
+      cellPadding: 2.6,
+      overflow: "linebreak",
+      lineColor: [226, 232, 240],
+    },
+    headStyles: { fillColor: [2, 132, 199], textColor: 255, fontStyle: "bold" },
+    columnStyles: { 0: { cellWidth: 12 } },
+    head: [["#", "Clarification Question"]],
+    body:
+      diff.approvalQuestions.length > 0
+        ? diff.approvalQuestions.map((q, idx) => [String(idx + 1), safeText(q)])
+        : [["-", "No open clarification questions."]],
+  });
+
+  const totalPages = doc.getNumberOfPages();
+  for (let p = 1; p <= totalPages; p++) {
+    doc.setPage(p);
+    doc.setFont(fontFamily, "normal");
+    doc.setFontSize(8);
+    doc.setTextColor(100, 116, 139);
+    doc.text(
+      "BriefReady Scope Comparison — Factual diffs separated from indicative impact.",
+      14,
+      pageHeight - 10
+    );
+    doc.text(`Page ${p} of ${totalPages}`, pageWidth - 32, pageHeight - 10);
+  }
+
+  return doc;
+}
+
+export async function generateScopeDiffPdfBytes(
+  projectName: string,
+  diff: ScopeDiffReport,
+  fallbackBaselineText = ""
+): Promise<Uint8Array> {
+  const doc = await generateScopeDiffPdfDoc(projectName, diff, fallbackBaselineText);
+  return new Uint8Array(doc.output("arraybuffer"));
+}
+
+export async function downloadScopeDiffAsPdf(
+  projectName: string,
+  diff: ScopeDiffReport,
+  fallbackBaselineText = ""
+): Promise<void> {
+  const doc = await generateScopeDiffPdfDoc(projectName, diff, fallbackBaselineText);
+  const slug =
+    projectName
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "") || "briefready";
+  doc.save(`${slug}-scope-comparison.pdf`);
+}
+
+export async function generateProposalPdfDoc(
+  projectName: string,
+  brief: ProjectBrief,
+  rawProposal: ProposalDocument,
+  estimation?: EstimationDraft | null
+): Promise<jsPDF> {
+  const proposal = normalizeProposalDocument(rawProposal, brief, estimation);
+  const fonts = await loadDejaVuFonts();
+  const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+  const fontFamily = registerFonts(doc, fonts);
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+
+  // Header Banner
+  doc.setFillColor(11, 31, 58);
+  doc.rect(0, 0, pageWidth, 48, "F");
+  doc.setFillColor(13, 148, 136);
+  doc.rect(0, 48, pageWidth, 2.2, "F");
+
+  doc.setFont(fontFamily, "bold");
+  doc.setFontSize(9.5);
+  doc.setTextColor(94, 234, 212);
+  doc.text("BRIEFREADY  |  FREELANCER PROJECT PROPOSAL & ESTIMATE", 14, 15);
+
+  doc.setFont(fontFamily, "bold");
+  doc.setFontSize(17);
+  doc.setTextColor(255, 255, 255);
+  doc.text(safeText(projectName).slice(0, 62), 14, 27);
+
+  doc.setFont(fontFamily, "normal");
+  doc.setFontSize(8.5);
+  doc.setTextColor(203, 213, 225);
+  const sourceLabel =
+    proposal.sourceMode === "ai"
+      ? `AI Analysis (${proposal.providerName ?? "AI"}) — Indicative`
+      : "Rule-Based Preview (Non-AI) — Indicative";
+  doc.text(
+    `Category: ${brief.projectCategory}   |   ${sourceLabel}   |   Date: ${new Date(
+      proposal.generatedAt
+    ).toLocaleDateString()}`,
+    14,
+    39
+  );
+
+  let y = 58;
+
+  // 1. Project Overview & 3. Proposed Solution
+  y = drawSectionHeading(doc, fontFamily, "1. Project Overview & Proposed Solution", y);
+  autoTable(doc, {
+    startY: y,
+    margin: TABLE_MARGIN,
+    showHead: "everyPage",
+    rowPageBreak: "avoid",
+    styles: {
+      font: fontFamily,
+      fontSize: 8.5,
+      cellPadding: 2.8,
+      overflow: "linebreak",
+      lineColor: [226, 232, 240],
+    },
+    headStyles: { fillColor: [11, 31, 58], textColor: 255, fontStyle: "bold" },
+    columnStyles: { 0: { cellWidth: 38, fontStyle: "bold" } },
+    head: [["Section", "Proposal Details"]],
+    body: [
+      ["Project Overview", safeText(proposal.projectOverview)],
+      ["Proposed Solution", safeText(proposal.proposedSolution)],
+    ],
+  });
+  y = getLastAutoTableY(doc, y);
+
+  // 2. Confirmed Client Requirements & Deliverables
+  y = drawSectionHeading(
+    doc,
+    fontFamily,
+    "2. Confirmed Client Requirements & Deliverables",
+    y
+  );
+  const maxScopeLen = Math.max(
+    proposal.scopeOfWork.length,
+    proposal.deliverables.length,
+    1
+  );
+  autoTable(doc, {
+    startY: y,
+    margin: TABLE_MARGIN,
+    showHead: "everyPage",
+    rowPageBreak: "avoid",
+    styles: {
+      font: fontFamily,
+      fontSize: 8.5,
+      cellPadding: 2.8,
+      overflow: "linebreak",
+      lineColor: [226, 232, 240],
+    },
+    headStyles: { fillColor: [5, 150, 105], textColor: 255, fontStyle: "bold" },
+    columnStyles: { 0: { cellWidth: 10 }, 1: { cellWidth: 85 } },
+    head: [["#", "Confirmed Requirements (Scope)", "Included Deliverables"]],
+    body: Array.from({ length: maxScopeLen }).map((_, idx) => [
+      String(idx + 1),
+      safeText(proposal.scopeOfWork[idx] ?? "-", "-"),
+      safeText(proposal.deliverables[idx] ?? "-", "-"),
+    ]),
+  });
+  y = getLastAutoTableY(doc, y);
+
+  // 3. Task Breakdown & Indicative Effort Estimation
+  if (estimation?.tasks && estimation.tasks.length > 0) {
+    y = drawSectionHeading(
+      doc,
+      fontFamily,
+      "3. Task Breakdown & Indicative Effort (Hours)",
+      y
+    );
+    autoTable(doc, {
+      startY: y,
+      margin: TABLE_MARGIN,
+      showHead: "everyPage",
+      rowPageBreak: "avoid",
+      styles: {
+        font: fontFamily,
+        fontSize: 8,
+        cellPadding: 2.5,
+        overflow: "linebreak",
+        lineColor: [226, 232, 240],
+      },
+      headStyles: { fillColor: [13, 148, 136], textColor: 255, fontStyle: "bold" },
+      columnStyles: {
+        0: { cellWidth: 46, fontStyle: "bold" },
+        1: { cellWidth: 20 },
+        2: { cellWidth: 24 },
+        3: { cellWidth: 42 },
+      },
+      head: [["Task & Phase", "Priority", "Effort (Min–Max)", "Dependencies", "Uncertainty / Notes"]],
+      body: [
+        ...estimation.tasks.map((t) => [
+          `${safeText(t.name)}\n(${safeText(t.phaseLabel)})`,
+          `${t.priority}${t.isCriticalPath ? "\n[Critical]" : ""}`,
+          `${t.minHours}–${t.maxHours} hrs`,
+          safeText(t.dependencies.join(", "), "None"),
+          safeText(t.uncertaintyNote, "-"),
+        ]),
+        [
+          "TOTAL INDICATIVE EFFORT",
+          estimation.complexity,
+          safeText(estimation.effortRange),
+          "Duration:",
+          safeText(estimation.durationRange),
+        ],
+      ],
+    });
+    y = getLastAutoTableY(doc, y);
+  }
+
+  // 4. Task-Wise Indicative Timeline
+  y = drawSectionHeading(doc, fontFamily, "4. Timeline Schedule (Indicative Only)", y);
+  autoTable(doc, {
+    startY: y,
+    margin: TABLE_MARGIN,
+    showHead: "everyPage",
+    rowPageBreak: "avoid",
+    styles: {
+      font: fontFamily,
+      fontSize: 8.2,
+      cellPadding: 2.6,
+      overflow: "linebreak",
+      lineColor: [226, 232, 240],
+    },
+    headStyles: { fillColor: [2, 132, 199], textColor: 255, fontStyle: "bold" },
+    columnStyles: { 0: { cellWidth: 38, fontStyle: "bold" }, 1: { cellWidth: 38 } },
+    head: [["Phase", "Indicative Duration", "Dependencies & Included Tasks"]],
+    body:
+      proposal.timelineSchedule && proposal.timelineSchedule.length > 0
+        ? [
+            ...proposal.timelineSchedule.map((p) => [
+              `${safeText(p.phase)}${p.hasCriticalTask ? " [Critical Path]" : ""}`,
+              safeText(p.durationRange),
+              `Depends on: ${safeText(p.dependsOn)} | Tasks: ${safeText(p.tasks.join(", "))}`,
+            ]),
+            ["Timeline Note", "No fixed calendar guarantee", safeText(proposal.timelineNote)],
+          ]
+        : [["Timeline Summary", "Indicative only", safeText(proposal.timelineNote)]],
+  });
+  y = getLastAutoTableY(doc, y);
+
+  // 5. Commercial Estimate, Base Cost, Contingency & Payment Milestones
+  y = drawSectionHeading(
+    doc,
+    fontFamily,
+    "5. Cost Estimate & Payment Milestones",
+    y
+  );
+  const costRows: string[][] = [
+    ["Cost Summary", safeText(proposal.budgetNote)],
+    ...(estimation
+      ? [
+          ["Base Estimated Cost", safeText(estimation.baseCostSummary, "Rate not specified")],
+          [
+            "Optional Contingency (Separate)",
+            safeText(estimation.contingencyCostSummary, "Calculated separately when rate is entered"),
+          ],
+        ]
+      : []),
+    ...(proposal.paymentMilestones ?? []).map((m) => [
+      safeText(m.title),
+      `${safeText(m.amountLabel)} — ${safeText(m.dueTrigger)}`,
+    ]),
+  ];
+  autoTable(doc, {
+    startY: y,
+    margin: TABLE_MARGIN,
+    showHead: "everyPage",
+    rowPageBreak: "avoid",
+    styles: {
+      font: fontFamily,
+      fontSize: 8.2,
+      cellPadding: 2.6,
+      overflow: "linebreak",
+      lineColor: [226, 232, 240],
+    },
+    headStyles: { fillColor: [11, 31, 58], textColor: 255, fontStyle: "bold" },
+    columnStyles: { 0: { cellWidth: 48, fontStyle: "bold" } },
+    head: [["Commercial Item", "Details"]],
+    body: costRows,
+  });
+  y = getLastAutoTableY(doc, y);
+
+  // 6. Assumptions, Exclusions, Revision Policy & Client Responsibilities
+  y = drawSectionHeading(
+    doc,
+    fontFamily,
+    "6. Assumptions, Exclusions, Revision Policy & Terms",
+    y
+  );
+  const termsRows: string[][] = [
+    ...(proposal.assumptions ?? []).map((a) => ["Assumption", safeText(a)]),
+    ...proposal.exclusions.map((e) => ["Excluded / Unconfirmed", safeText(e)]),
+    ["Revision Policy", safeText(proposal.revisionPolicy)],
+    ...proposal.clientResponsibilities.map((c) => ["Client Responsibility", safeText(c)]),
+    ...(proposal.nextSteps ?? []).map((n, i) => [`Next Step ${i + 1}`, safeText(n)]),
+    ["Approval & Sign-Off", safeText(proposal.approvalSection)],
+  ];
+  autoTable(doc, {
+    startY: y,
+    margin: TABLE_MARGIN,
+    showHead: "everyPage",
+    rowPageBreak: "avoid",
+    styles: {
+      font: fontFamily,
+      fontSize: 8.2,
+      cellPadding: 2.6,
+      overflow: "linebreak",
+      lineColor: [226, 232, 240],
+    },
+    headStyles: { fillColor: [109, 40, 217], textColor: 255, fontStyle: "bold" },
+    columnStyles: { 0: { cellWidth: 42, fontStyle: "bold" } },
+    head: [["Clause / Term", "Specification"]],
+    body: termsRows,
+  });
+
+  const totalPages = doc.getNumberOfPages();
+  for (let p = 1; p <= totalPages; p++) {
+    doc.setPage(p);
+    doc.setFont(fontFamily, "normal");
+    doc.setFontSize(8);
+    doc.setTextColor(100, 116, 139);
+    doc.text(
+      "BriefReady Proposal — Indicative estimates subject to confirmed scope & open questions.",
+      14,
+      pageHeight - 10
+    );
+    doc.text(`Page ${p} of ${totalPages}`, pageWidth - 32, pageHeight - 10);
+  }
+
+  return doc;
+}
+
+export async function generateProposalPdfBytes(
+  projectName: string,
+  brief: ProjectBrief,
+  proposal: ProposalDocument,
+  estimation?: EstimationDraft | null
+): Promise<Uint8Array> {
+  const doc = await generateProposalPdfDoc(projectName, brief, proposal, estimation);
+  return new Uint8Array(doc.output("arraybuffer"));
+}
+
+export async function downloadProposalAsPdf(
+  projectName: string,
+  brief: ProjectBrief,
+  proposal: ProposalDocument,
+  estimation?: EstimationDraft | null
+): Promise<void> {
+  const doc = await generateProposalPdfDoc(projectName, brief, proposal, estimation);
+  const slug =
+    projectName
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "") || "briefready";
+  doc.save(`${slug}-proposal.pdf`);
 }

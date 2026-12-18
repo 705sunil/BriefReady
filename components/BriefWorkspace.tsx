@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { BriefResultsSection } from "@/components/BriefResultsSection";
 import { DashboardHomeView } from "@/components/DashboardHomeView";
 import { Header } from "@/components/Header";
@@ -9,6 +10,7 @@ import { MyProjectsView } from "@/components/MyProjectsView";
 import { RequestInputPanel } from "@/components/RequestInputPanel";
 import { SettingsView } from "@/components/SettingsView";
 import { TemplatesView } from "@/components/TemplatesView";
+import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import {
   AiServiceError,
   BriefValidationError,
@@ -19,19 +21,30 @@ import { buildClientMessageDraft } from "@/lib/demo-brief-generator";
 import { isMeaningfulEvidenceQuote } from "@/lib/evidence-filter";
 import { SAMPLE_REQUESTS, type SampleCategoryId } from "@/lib/sample-requests";
 import {
+  clearActiveDraft,
   clearLocalProjects,
   deleteProjectFromServer,
   fetchProjectsFromServer,
+  loadActiveDraft,
+  loadDemoProjects,
   loadLocalProjects,
+  resetDemoProjectsToSeed,
+  saveActiveDraft,
+  saveDemoProjects,
   saveLocalProjects,
   saveProjectToServer,
 } from "@/lib/storage/projects-store";
+import {
+  enforceReapprovalIfApprovedScopeChanged,
+  recordApprovedVersionOnProject,
+} from "@/lib/approval-workflow";
 import type {
   ProjectBrief,
   ReadinessKey,
 } from "@/types/brief";
 import type {
   AppSectionView,
+  AuthenticatedUserSummary,
   EstimationDraft,
   MeetingNotesAnalysis,
   ProjectStatus,
@@ -39,6 +52,7 @@ import type {
   SavedProject,
   ScopeDiffReport,
   SystemHealthStatus,
+  WorkspaceMode,
 } from "@/types/workspace";
 
 function cloneBrief(brief: ProjectBrief): ProjectBrief {
@@ -72,11 +86,31 @@ const DEFAULT_HEALTH: SystemHealthStatus = {
   aiModel: null,
   databaseConfigured: false,
   databaseProvider: null,
+  shareStorageConfigured: false,
+  shareStorageBlocker: null,
 };
 
-export function BriefReadyApp() {
-  const [activeView, setActiveView] = useState<AppSectionView>("new-analysis");
+export function BriefReadyApp({
+  initialView = "new-analysis",
+  workspaceMode = "demo",
+  initialUser = null,
+}: {
+  initialView?: AppSectionView;
+  workspaceMode?: WorkspaceMode;
+  initialUser?: AuthenticatedUserSummary | null;
+}) {
+  const router = useRouter();
+  const isDemoWorkspace = workspaceMode === "demo";
+  const draftScopeId = isDemoWorkspace ? "demo" : (initialUser?.id ?? "guest");
+
+  const [activeView, setActiveView] = useState<AppSectionView>(initialView);
   const [health, setHealth] = useState<SystemHealthStatus>(DEFAULT_HEALTH);
+  const [isLeavingWorkspace, setIsLeavingWorkspace] = useState(false);
+  const [demoResetting, setDemoResetting] = useState(false);
+  const [settingsNotice, setSettingsNotice] = useState<{
+    tone: "success" | "error";
+    text: string;
+  } | null>(null);
 
   // Saved projects state
   const [projects, setProjects] = useState<SavedProject[]>([]);
@@ -98,35 +132,135 @@ export function BriefReadyApp() {
   const [generationError, setGenerationError] =
     useState<AiServiceError | null>(null);
   const [hasEdits, setHasEdits] = useState(false);
+  const [storageWarning, setStorageWarning] = useState<string | null>(null);
+  const [draftHydrated, setDraftHydrated] = useState(false);
 
   const abortControllerRef = useRef<AbortController | null>(null);
 
   const loadHealthAndProjects = useCallback(async () => {
+    // Hydrate drafts immediately so the UI is usable without waiting for network calls
+    const draft = loadActiveDraft(draftScopeId);
+    if (draft) {
+      setRequestText(draft.requestText);
+      setGeneratedBrief(draft.generatedBrief ? cloneBrief(draft.generatedBrief) : null);
+      setEditableBrief(draft.editableBrief ? cloneBrief(draft.editableBrief) : null);
+      setEditingSavedProjectId(draft.editingSavedProjectId);
+      setHasEdits(draft.hasEdits);
+    }
+    setDraftHydrated(true);
+
+    if (isDemoWorkspace) {
+      // Load curated sample projects immediately in browser; never block demo entry on network/Supabase
+      const demoProjects = loadDemoProjects();
+      setProjects(demoProjects);
+      setStorageWarning(null);
+      if (demoProjects[0]) {
+        setActiveProjectId((id) => id ?? demoProjects[0].id);
+      }
+
+      // Optional non-blocking health check with short timeout
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 3000);
+      try {
+        const res = await fetch("/api/health", {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (res.ok) {
+          const data = (await res.json()) as SystemHealthStatus;
+          setHealth(data);
+        }
+      } catch {
+        // Optional health probe timed out or unavailable; demo continues seamlessly
+      } finally {
+        clearTimeout(timeoutId);
+      }
+      return;
+    }
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 5000);
     try {
-      const res = await fetch("/api/health", { cache: "no-store" });
+      const res = await fetch("/api/health", {
+        cache: "no-store",
+        signal: controller.signal,
+      });
       const data = (await res.json()) as SystemHealthStatus;
       setHealth(data);
 
-      if (data.databaseConfigured) {
+      if (data.databaseConfigured || data.authConfigured) {
         try {
           const remoteProjects = await fetchProjectsFromServer();
           setProjects(remoteProjects);
+          setStorageWarning(null);
           if (remoteProjects[0]) {
             setActiveProjectId((id) => id ?? remoteProjects[0].id);
           }
-          return;
         } catch {
-          // Fallback to local if remote table isn't ready yet
+          setProjects([]);
+          setStorageWarning(
+            "Cloud project storage is currently unavailable. Please try again in a moment."
+          );
         }
+      } else {
+        const local = loadLocalProjects();
+        setProjects(local);
+        if (local[0]) setActiveProjectId((id) => id ?? local[0].id);
       }
     } catch {
-      // Keep default health
+      const local = loadLocalProjects();
+      setProjects(local);
+      if (local[0]) setActiveProjectId((id) => id ?? local[0].id);
+    } finally {
+      clearTimeout(timeoutId);
     }
+  }, [draftScopeId, isDemoWorkspace]);
 
-    const local = loadLocalProjects();
-    setProjects(local);
-    if (local[0]) setActiveProjectId((id) => id ?? local[0].id);
-  }, []);
+  // Keep demo workspace synced when returning from the browser demo client portal tab
+  useEffect(() => {
+    if (!isDemoWorkspace) return;
+    function syncDemoStorage() {
+      setProjects(loadDemoProjects());
+    }
+    window.addEventListener("focus", syncDemoStorage);
+    window.addEventListener("storage", syncDemoStorage);
+    return () => {
+      window.removeEventListener("focus", syncDemoStorage);
+      window.removeEventListener("storage", syncDemoStorage);
+    };
+  }, [isDemoWorkspace]);
+
+  useEffect(() => {
+    if (!draftHydrated) return;
+    const timer = setTimeout(() => {
+      if (!requestText && !editableBrief && !generatedBrief) {
+        clearActiveDraft(draftScopeId);
+        return;
+      }
+      const ok = saveActiveDraft(
+        {
+          requestText,
+          generatedBrief,
+          editableBrief,
+          editingSavedProjectId,
+          hasEdits,
+        },
+        draftScopeId
+      );
+      if (!ok) {
+        setStorageWarning("Browser storage quota reached — unable to persist unsaved draft locally.");
+      }
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [
+    draftHydrated,
+    draftScopeId,
+    requestText,
+    generatedBrief,
+    editableBrief,
+    editingSavedProjectId,
+    hasEdits,
+  ]);
 
   useEffect(() => {
     let active = true;
@@ -143,19 +277,42 @@ export function BriefReadyApp() {
 
   const persistProject = useCallback(
     (updatedProject: SavedProject) => {
+      const useCloud =
+        !isDemoWorkspace &&
+        Boolean(health.databaseConfigured || health.authConfigured);
       setProjects((prev) => {
         const exists = prev.some((p) => p.id === updatedProject.id);
         const next = exists
           ? prev.map((p) => (p.id === updatedProject.id ? updatedProject : p))
           : [updatedProject, ...prev];
-        saveLocalProjects(next);
+        if (isDemoWorkspace) {
+          const ok = saveDemoProjects(next);
+          setStorageWarning(
+            ok
+              ? null
+              : "Browser storage quota exceeded — restore sample projects in Settings or export a JSON backup."
+          );
+        } else if (!useCloud) {
+          const ok = saveLocalProjects(next);
+          setStorageWarning(
+            ok
+              ? null
+              : "Browser localStorage quota exceeded — delete old projects or export a JSON backup."
+          );
+        }
         return next;
       });
-      if (health.databaseConfigured) {
-        void saveProjectToServer(updatedProject).catch(() => {});
+      if (useCloud) {
+        void saveProjectToServer(updatedProject)
+          .then(() => setStorageWarning(null))
+          .catch(() => {
+            setStorageWarning(
+              "Unable to sync project changes to cloud storage right now."
+            );
+          });
       }
     },
-    [health.databaseConfigured]
+    [health.authConfigured, health.databaseConfigured, isDemoWorkspace]
   );
 
   function updateActiveBrief(updater: (prev: ProjectBrief) => ProjectBrief) {
@@ -166,11 +323,12 @@ export function BriefReadyApp() {
     if (editingSavedProjectId) {
       const existing = projects.find((p) => p.id === editingSavedProjectId);
       if (existing) {
-        persistProject({
+        const candidate: SavedProject = {
           ...existing,
           updatedAt: new Date().toISOString(),
           brief: cloneBrief(nextBrief),
-        });
+        };
+        persistProject(enforceReapprovalIfApprovedScopeChanged(existing, candidate));
       }
     }
   }
@@ -284,7 +442,7 @@ export function BriefReadyApp() {
     if (editingSavedProjectId) {
       const existing = projects.find((p) => p.id === editingSavedProjectId);
       if (existing) {
-        const updated: SavedProject = {
+        const candidate: SavedProject = {
           ...existing,
           updatedAt: now,
           brief: cloneBrief(editableBrief),
@@ -299,6 +457,10 @@ export function BriefReadyApp() {
             ...existing.versions,
           ],
         };
+        const updated = enforceReapprovalIfApprovedScopeChanged(
+          existing,
+          candidate
+        );
         persistProject(updated);
         setActiveProjectId(updated.id);
         return;
@@ -308,10 +470,7 @@ export function BriefReadyApp() {
     const newProject: SavedProject = {
       id: `proj-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       name: editableBrief.briefTitle,
-      status:
-        editableBrief.completeness.score >= 75
-          ? "Ready for Proposal"
-          : "In Discovery",
+      status: "Draft",
       createdAt: now,
       updatedAt: now,
       originalRequestText: editableBrief.originalRequestText,
@@ -344,32 +503,148 @@ export function BriefReadyApp() {
   function handleUpdateProjectStatus(id: string, status: ProjectStatus) {
     const target = projects.find((p) => p.id === id);
     if (!target) return;
+    if (status === "Approved") {
+      persistProject(
+        recordApprovedVersionOnProject(target, {
+          approvedBy: "Manual status approval",
+        })
+      );
+      return;
+    }
     persistProject({ ...target, status, updatedAt: new Date().toISOString() });
   }
 
   function handleDeleteProject(id: string) {
+    if (isDemoWorkspace && id.startsWith("demo-seed-")) {
+      setStorageWarning(
+        "Sample projects are protected from deletion. You can restore them anytime in Settings."
+      );
+      return;
+    }
+
+    const useCloud =
+      !isDemoWorkspace &&
+      Boolean(health.databaseConfigured || health.authConfigured);
+    const snapshot = projects;
     setProjects((prev) => {
       const next = prev.filter((p) => p.id !== id);
-      saveLocalProjects(next);
+      if (isDemoWorkspace) {
+        saveDemoProjects(next);
+      } else if (!useCloud) {
+        saveLocalProjects(next);
+      }
       return next;
     });
     if (activeProjectId === id) setActiveProjectId(null);
     if (editingSavedProjectId === id) setEditingSavedProjectId(null);
-    if (health.databaseConfigured) {
-      void deleteProjectFromServer(id).catch(() => {});
+
+    if (useCloud) {
+      void deleteProjectFromServer(id)
+        .then(() => setStorageWarning(null))
+        .catch(() => {
+          setProjects(snapshot);
+          setStorageWarning(
+            "Unable to delete project from cloud storage right now."
+          );
+        });
     }
   }
 
   function handleClearSavedProjects() {
+    if (isDemoWorkspace) {
+      setSettingsNotice({
+        tone: "error",
+        text: "Bulk clearing is disabled when sample projects are active. Use Restore Sample Projects instead.",
+      });
+      return;
+    }
+    const useCloud = Boolean(health.databaseConfigured || health.authConfigured);
+    const snapshot = projects;
     const ids = projects.map((p) => p.id);
-    clearLocalProjects();
+    if (!useCloud) {
+      clearLocalProjects();
+    }
     setProjects([]);
     setActiveProjectId(null);
     setEditingSavedProjectId(null);
-    if (health.databaseConfigured) {
-      ids.forEach((id) => {
-        void deleteProjectFromServer(id).catch(() => {});
+    if (useCloud) {
+      void Promise.all(ids.map((id) => deleteProjectFromServer(id)))
+        .then(() => {
+          setStorageWarning(null);
+          setSettingsNotice({
+            tone: "success",
+            text: "All saved projects were deleted.",
+          });
+        })
+        .catch(() => {
+          setProjects(snapshot);
+          setStorageWarning(
+            "Unable to clear all projects from cloud storage right now."
+          );
+        });
+    }
+  }
+
+  async function handleLeaveWorkspace() {
+    setIsLeavingWorkspace(true);
+    try {
+      if (isDemoWorkspace) {
+        router.push("/");
+        return;
+      }
+      const supabase = getSupabaseBrowserClient();
+      await supabase?.auth.signOut();
+      clearActiveDraft(draftScopeId);
+      router.replace("/");
+      router.refresh();
+    } finally {
+      setIsLeavingWorkspace(false);
+    }
+  }
+
+  async function handleResetDemoWorkspace() {
+    setDemoResetting(true);
+    setSettingsNotice(null);
+    try {
+      if (isDemoWorkspace) {
+        const refreshed = resetDemoProjectsToSeed();
+        setProjects(refreshed);
+        if (refreshed[0]) {
+          setActiveProjectId(refreshed[0].id);
+        }
+        setStorageWarning(null);
+        setSettingsNotice({
+          tone: "success",
+          text: "Sample projects have been restored to their initial state.",
+        });
+        return;
+      }
+
+      const res = await fetch("/api/auth/demo-reset", { method: "POST" });
+      const data = (await res.json()) as {
+        projects?: SavedProject[];
+        error?: string;
+      };
+      if (!res.ok) {
+        throw new Error(data.error || "Unable to reset demo projects.");
+      }
+      const refreshed = data.projects ?? (await fetchProjectsFromServer());
+      setProjects(refreshed);
+      if (refreshed[0]) {
+        setActiveProjectId(refreshed[0].id);
+      }
+      setStorageWarning(null);
+      setSettingsNotice({
+        tone: "success",
+        text: "Demo showcase projects have been restored.",
       });
+    } catch (err) {
+      setSettingsNotice({
+        tone: "error",
+        text: err instanceof Error ? err.message : "Unable to reset demo projects.",
+      });
+    } finally {
+      setDemoResetting(false);
     }
   }
 
@@ -398,13 +673,17 @@ export function BriefReadyApp() {
     const ver = target?.versions.find((v) => v.versionId === versionId);
     if (!target || !ver) return;
     const restored = cloneBrief(ver.briefSnapshot);
-    persistProject({
+    const candidate: SavedProject = {
       ...target,
+      originalRequestText: ver.originalRequestText || target.originalRequestText,
       updatedAt: new Date().toISOString(),
       brief: restored,
-    });
+    };
+    persistProject(enforceReapprovalIfApprovedScopeChanged(target, candidate));
     if (editingSavedProjectId === projectId) {
+      setRequestText(ver.originalRequestText || target.originalRequestText);
       setEditableBrief(cloneBrief(restored));
+      setHasEdits(false);
     }
   }
 
@@ -418,14 +697,37 @@ export function BriefReadyApp() {
     });
   }
 
-  function handleSaveProposal(projectId: string, proposal: ProposalDocument) {
+  function handleUpdateScopeDiff(projectId: string, updatedDiff: ScopeDiffReport) {
     const target = projects.find((p) => p.id === projectId);
     if (!target) return;
     persistProject({
       ...target,
       updatedAt: new Date().toISOString(),
-      proposal,
+      scopeDiffs: target.scopeDiffs.map((d) =>
+        d.id === updatedDiff.id ? updatedDiff : d
+      ),
     });
+  }
+
+  function handleDeleteScopeDiff(projectId: string, diffId: string) {
+    const target = projects.find((p) => p.id === projectId);
+    if (!target) return;
+    persistProject({
+      ...target,
+      updatedAt: new Date().toISOString(),
+      scopeDiffs: target.scopeDiffs.filter((d) => d.id !== diffId),
+    });
+  }
+
+  function handleSaveProposal(projectId: string, proposal: ProposalDocument) {
+    const target = projects.find((p) => p.id === projectId);
+    if (!target) return;
+    const candidate: SavedProject = {
+      ...target,
+      updatedAt: new Date().toISOString(),
+      proposal,
+    };
+    persistProject(enforceReapprovalIfApprovedScopeChanged(target, candidate));
   }
 
   function handleAddMeetingNotes(
@@ -444,11 +746,28 @@ export function BriefReadyApp() {
   function handleSaveEstimation(projectId: string, estimation: EstimationDraft) {
     const target = projects.find((p) => p.id === projectId);
     if (!target) return;
-    persistProject({
+    const candidate: SavedProject = {
       ...target,
       updatedAt: new Date().toISOString(),
       estimation,
-    });
+    };
+    persistProject(enforceReapprovalIfApprovedScopeChanged(target, candidate));
+  }
+
+  function handleSaveEstimateAndProposal(
+    projectId: string,
+    estimation: EstimationDraft,
+    proposal: ProposalDocument
+  ) {
+    const target = projects.find((p) => p.id === projectId);
+    if (!target) return;
+    const candidate: SavedProject = {
+      ...target,
+      updatedAt: new Date().toISOString(),
+      estimation,
+      proposal,
+    };
+    persistProject(enforceReapprovalIfApprovedScopeChanged(target, candidate));
   }
 
   function handleLoadProjectIntoEditor(project: SavedProject) {
@@ -553,11 +872,23 @@ export function BriefReadyApp() {
         activeView={activeView}
         onChangeView={setActiveView}
         savedProjectsCount={projects.length}
+        workspaceMode={workspaceMode}
+        user={initialUser}
+        onLeaveWorkspace={() => void handleLeaveWorkspace()}
+        isLeavingWorkspace={isLeavingWorkspace}
       />
 
       {activeView === "new-analysis" && <HeroSection />}
 
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-6 sm:py-10 lg:px-8">
+        {storageWarning && (
+          <div
+            role="alert"
+            className="mb-4 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-medium text-amber-900 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-200"
+          >
+            {storageWarning}
+          </div>
+        )}
         {activeView === "dashboard" && (
           <DashboardHomeView
             projects={projects}
@@ -846,8 +1177,11 @@ export function BriefReadyApp() {
           <MyProjectsView
             projects={projects}
             activeProjectId={activeProjectId}
+            workspaceMode={workspaceMode}
+            health={health}
             modePreference="auto"
             onSelectProject={setActiveProjectId}
+            onUpdateProject={persistProject}
             onNewProjectFromAnalysis={() => {
               handleResetAnalysis();
               setActiveView("new-analysis");
@@ -859,9 +1193,12 @@ export function BriefReadyApp() {
             onSaveVersionSnapshot={handleSaveVersionSnapshot}
             onRestoreVersion={handleRestoreVersion}
             onAddScopeDiff={handleAddScopeDiff}
+            onUpdateScopeDiff={handleUpdateScopeDiff}
+            onDeleteScopeDiff={handleDeleteScopeDiff}
             onSaveProposal={handleSaveProposal}
             onAddMeetingNotes={handleAddMeetingNotes}
             onSaveEstimation={handleSaveEstimation}
+            onSaveEstimateAndProposal={handleSaveEstimateAndProposal}
           />
         )}
 
@@ -877,7 +1214,12 @@ export function BriefReadyApp() {
         {activeView === "settings" && (
           <SettingsView
             projects={projects}
+            workspaceMode={workspaceMode}
+            user={initialUser}
             onClearSavedProjects={handleClearSavedProjects}
+            onResetDemoWorkspace={handleResetDemoWorkspace}
+            demoResetting={demoResetting}
+            settingsNotice={settingsNotice}
           />
         )}
       </main>

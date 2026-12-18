@@ -40,24 +40,38 @@ const CASUAL_GREETING_PATTERN =
 const UNRELATED_QUERY_PATTERN =
   /\b(who\s+won|cricket\s+match|football\s+match|capital\s+of|photosynthesis|solar\s+system|weather\s+(today|tomorrow|in)|stock\s+price|recipe\s+for|tell\s+me\s+a\s+joke|write\s+a\s+poem|solve\s+this\s+math|president\s+of|prime\s+minister\s+of|meaning\s+of\s+life|translate\s+this)\b/i;
 
-// Includes English + informal + mixed Hindi-English (Hinglish) project nouns & verbs
+// Includes English + informal + mixed Hindi-English (Hinglish) project nouns & targets
 const PROJECT_DOMAIN_TERMS =
-  /\b(website|web\s*site|web\s*app|webapp|site|app|application|mobile|android|ios|desktop|saas|software|system|portal|platform|dashboard|e-?commerce|ecommerce|store|shop|dukaan|portfolio|landing\s*page|blog|crm|erp|cms|lms|api|backend|frontend|database|ui\/?ux|ui|ux|design|logo|branding|graphic|poster|video|content|marketing|campaign|social\s*media|seo|ads|automation|workflow|bot|chatbot|ai\s+tool|ai\s+app|college\s+project|final\s+year|event|fest|hackathon|registration|booking|appointment|checkout|payment|inventory|freelance|business|startup|company|client|coaching|vyapar|project|banwana|banana|chahiye)\b/i;
+  /\b(website|web\s*site|websit|web\s*app|webapp|site|app|application|applicaton|mobile|android|ios|desktop|saas|software|softwar|system|portal|platform|dashboard|e-?commerce|ecomm|ecommerce|store|shop|dukaan|portfolio|landing\s*page|blog|crm|erp|cms|lms|api|backend|frontend|database|ui\/?ux|ui|ux|design|logo|branding|graphic|poster|video|content|marketing|campaign|social\s*media|seo|ads|automation|workflow|bot|chatbot|ai\s+tool|ai\s+app|college\s+project|final\s+year|event|fest|hackathon|registration|booking|appointment|checkout|payment|inventory|billing|invoice|bill|tool|service|marketplace|directory|course|extension|plugin|dashboard|freelance|business|startup|company|client|coaching|vyapar|project|banwana|banwani|banana|bna|bnwana|chahiye|chahie)\b/i;
+
+// Note: JS \b does not match non-ASCII Devanagari script boundaries cleanly
+const DEVANAGARI_PROJECT_TERMS =
+  /(वेबसाइट|ऐप|एप्प|एप्लिकेशन|सॉफ्टवेयर|पोर्टल|डैशबोर्ड|ई-?कॉमर्स|दुकान|व्यापार|बिजनेस|प्रोजेक्ट|डिज़ाइन|डिजाइन|लोगो|बिलिंग|पेमेंट|इन्वेंटरी|कोचिंग|कंपनी|बनवाना|बनवानी|बनाना|चाहिए)/;
 
 const PROJECT_ACTION_VERBS =
-  /\b(build|create|develop|design|make|launch|start|need|want|revamp|redesign|automate|manage|integrate|upgrade|deploy|promote|market|run|banwana|banana|chahiye|karna|karein)\b/i;
+  /\b(build|create|develop|design|make|launch|start|need|want|revamp|redesign|automate|manage|integrate|upgrade|deploy|promote|market|run|banwana|banwani|banana|bna|bnwana|chahiye|chahie|karna|karein)\b/i;
+
+const KEYBOARD_MASH_TOKEN =
+  /(asdf|qwer|zxcv|hjkl|uiop|123456|67890|(.)\2\2)/i;
 
 function isGibberishOrRandom(text: string): boolean {
   const letters = text.match(/[a-zA-Z\u0900-\u097F]/g)?.length ?? 0;
   const nonSpace = text.replace(/\s+/g, "").length;
   if (nonSpace === 0) return true;
 
-  // Mostly symbols or digits with almost no alphabetic characters
-  if (letters / nonSpace < 0.35) return true;
+  const hasCurrencyOrBudget =
+    /[$₹€£]\s*\d|\b\d+\s*(usd|inr|eur|gbp|k|lakh|crore|rs|skus?|pages?|users?|days?|weeks?|months?)\b/i.test(
+      text
+    );
 
-  // Known keyboard mash / repeated char runs without real project terms
-  const hasDomainTerms = PROJECT_DOMAIN_TERMS.test(text);
-  if (!hasDomainTerms && KEYBOARD_MASH_PATTERNS.some((p) => p.test(text))) {
+  // Mostly symbols or digits with almost no alphabetic characters
+  const minLetterRatio = hasCurrencyOrBudget ? 0.3 : 0.45;
+  if (letters / nonSpace < minLetterRatio) return true;
+
+  const rawTokens = text.trim().split(/\s+/).filter(Boolean);
+  const numericOnlyTokens = rawTokens.filter((t) => /^\d+$/.test(t));
+  const alphaTokens = rawTokens.filter((t) => /[a-zA-Z\u0900-\u097F]{2,}/.test(t));
+  if (numericOnlyTokens.length >= 2 && alphaTokens.length <= 1 && !hasCurrencyOrBudget) {
     return true;
   }
 
@@ -69,21 +83,32 @@ function isGibberishOrRandom(text: string): boolean {
 
   if (tokens.length === 0) return true;
 
-  // Short nonsense tokens like "zzz xxx abc random"
-  const repeatedTriples = tokens.filter((t) => /(.)\1\1/.test(t)).length;
-  if (!hasDomainTerms && repeatedTriples > 0) return true;
+  const hasDomainTerms =
+    PROJECT_DOMAIN_TERMS.test(text) || DEVANAGARI_PROJECT_TERMS.test(text);
 
-  // Consonant-heavy gibberish tokens (words >= 5 chars with zero vowels in Latin script)
+  // Detect keyboard mash / repeated triples / consonant-only gibberish per token
+  // even when a single real keyword like "website" is appended (e.g. "asdfghjkl qwerty 123456 website").
   const latinTokens = tokens.filter((t) => /^[a-z]+$/.test(t));
-  if (latinTokens.length > 0 && !hasDomainTerms) {
-    const noVowelTokens = latinTokens.filter(
-      (t) => t.length >= 5 && !/[aeiouy]/.test(t)
-    );
-    if (noVowelTokens.length / latinTokens.length >= 0.4) {
-      return true;
+  let gibberishTokenCount = 0;
+  for (const t of latinTokens) {
+    const isMash = KEYBOARD_MASH_TOKEN.test(t);
+    const isNoVowel = t.length >= 5 && !/[aeiouy]/.test(t);
+    if (isMash || isNoVowel) {
+      gibberishTokenCount++;
     }
+  }
 
-    // All words are random 1-3 letter fragments without domain/action words
+  const mashOrDigitChunks = rawTokens.filter((t) => KEYBOARD_MASH_TOKEN.test(t)).length;
+  if (
+    mashOrDigitChunks >= 2 ||
+    gibberishTokenCount / Math.max(rawTokens.length, 1) >= 0.4 ||
+    (!hasDomainTerms && KEYBOARD_MASH_PATTERNS.some((p) => p.test(text)))
+  ) {
+    return true;
+  }
+
+  // All words are random 1-3 letter fragments without domain/action words
+  if (latinTokens.length > 0 && !hasDomainTerms) {
     const hasAction = PROJECT_ACTION_VERBS.test(text);
     const shortWords = latinTokens.filter((t) => t.length <= 3).length;
     if (!hasAction && shortWords === latinTokens.length && latinTokens.length <= 5) {
@@ -181,7 +206,19 @@ export function validateProjectRequest(rawText: string): RequestValidationResult
     };
   }
 
-  if (CASUAL_GREETING_PATTERN.test(trimmed)) {
+  const hasDomainTerm =
+    PROJECT_DOMAIN_TERMS.test(trimmed) || DEVANAGARI_PROJECT_TERMS.test(trimmed);
+
+  const isConversationalGreeting =
+    CASUAL_GREETING_PATTERN.test(trimmed) ||
+    (!hasDomainTerm &&
+      !UNRELATED_QUERY_PATTERN.test(trimmed) &&
+      (/^(hi+|hello+|hey+|good\s*(morning|afternoon|evening|night)|namaste|greetings|how\s+are\s+you|hope\s+you('?re|\s+are)\s+(doing\s+)?well|how('?s|\s+is)\s+it\s+going|what'?s\s+up)\b/i.test(
+        trimmed
+      ) ||
+        /^नमस्ते[\s!?.।]*$/.test(trimmed)));
+
+  if (isConversationalGreeting) {
     return {
       classification: "casual_conversation",
       isProcessable: false,
@@ -194,9 +231,6 @@ export function validateProjectRequest(rawText: string): RequestValidationResult
       contradictions: [],
     };
   }
-
-  const hasDomainTerm = PROJECT_DOMAIN_TERMS.test(trimmed);
-  const hasActionVerb = PROJECT_ACTION_VERBS.test(trimmed);
 
   if (UNRELATED_QUERY_PATTERN.test(trimmed) && !hasDomainTerm) {
     return {
@@ -226,9 +260,9 @@ export function validateProjectRequest(rawText: string): RequestValidationResult
     };
   }
 
-  // If neither a domain term nor an action verb + >= 3 words exists, reject politely
+  // Require at least one recognizable project/product/service domain term (English, Hinglish, or Hindi)
   const wordCount = trimmed.split(/\s+/).filter(Boolean).length;
-  if (!hasDomainTerm && !(hasActionVerb && wordCount >= 4)) {
+  if (!hasDomainTerm) {
     return {
       classification: "unrelated_query",
       isProcessable: false,

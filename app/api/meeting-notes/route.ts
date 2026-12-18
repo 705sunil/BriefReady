@@ -40,6 +40,7 @@ export async function POST(req: NextRequest) {
         systemPrompt: MEETING_NOTES_SYSTEM_PROMPT,
         userPrompt: `MEETING NOTES:\n${notesText}`,
         schema: MeetingNotesAiSchema,
+        signal: req.signal,
       });
 
       return NextResponse.json({

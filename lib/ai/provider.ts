@@ -6,6 +6,7 @@ export type AiErrorCode =
   | "MISSING_API_KEY"
   | "RATE_LIMIT"
   | "TIMEOUT"
+  | "ABORTED"
   | "INVALID_JSON"
   | "EMPTY_RESPONSE"
   | "SCHEMA_VALIDATION_FAILED"
@@ -82,6 +83,7 @@ export interface CallStructuredAiOptions<TSchema extends z.ZodTypeAny> {
   userPrompt: string;
   schema: TSchema;
   timeoutMs?: number;
+  signal?: AbortSignal;
   env?: Record<string, string | undefined>;
   fetchImpl?: typeof fetch;
 }
@@ -91,6 +93,7 @@ export async function callStructuredAi<TSchema extends z.ZodTypeAny>({
   userPrompt,
   schema,
   timeoutMs = 25_000,
+  signal,
   env = process.env,
   fetchImpl = fetch,
 }: CallStructuredAiOptions<TSchema>): Promise<{
@@ -107,8 +110,18 @@ export async function callStructuredAi<TSchema extends z.ZodTypeAny>({
     );
   }
 
+  if (signal?.aborted) {
+    throw new AiProviderError("ABORTED", "Analysis request was cancelled.", 499);
+  }
+
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let timedOut = false;
+  const onCallerAbort = () => controller.abort(signal?.reason);
+  signal?.addEventListener("abort", onCallerAbort, { once: true });
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
 
   try {
     let rawText = "";
@@ -251,7 +264,14 @@ export async function callStructuredAi<TSchema extends z.ZodTypeAny>({
     if (error instanceof AiProviderError) {
       throw error;
     }
-    if (error instanceof DOMException && error.name === "AbortError") {
+    if (controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) {
+      if (signal?.aborted && !timedOut) {
+        throw new AiProviderError(
+          "ABORTED",
+          "Analysis request was cancelled.",
+          499
+        );
+      }
       throw new AiProviderError(
         "TIMEOUT",
         "The AI analysis request timed out. Please retry.",
@@ -267,5 +287,6 @@ export async function callStructuredAi<TSchema extends z.ZodTypeAny>({
     );
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener("abort", onCallerAbort);
   }
 }
